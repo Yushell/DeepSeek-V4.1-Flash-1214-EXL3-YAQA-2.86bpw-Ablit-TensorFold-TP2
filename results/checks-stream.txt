@@ -1,0 +1,23 @@
+smoke          exit 0     4 s  smoke: OK
+kit1           exit 0    38 s  {"prompt": "structured", "decode_tps_median": 155.10425275643775, "decode_tps_all": [155.104, 155.392, 154.878], "tokens_all": [384, 384, 384], "identical_texts
+kit2           exit 0    38 s  {"prompt": "structured", "decode_tps_median": 155.21132337987785, "decode_tps_all": [154.969, 155.211, 155.363], "tokens_all": [384, 384, 384], "identical_texts
+prefill1       exit 0    25 s  wrote checks-stream/prefill1.json
+prefill2       exit 0    25 s  wrote checks-stream/prefill2.json
+multi          exit 0   106 s  wrote checks-stream/multi.json
+toolcheck      exit 0     1 s  toolcheck: OK: tags is a JSON array
+anthropic      exit 0     2 s  anthropiccheck: all ok
+prompt_reuse   exit 0     7 s  prompt_reuse: OK
+validate       exit 0    17 s  all passed
+vision_order   exit 0    14 s  {"passed": {"single": 6, "mixed": 8, "similar": 8}, "total": {"single": 6, "mixed": 8, "similar": 8}, "repeated_first": 0}
+exact          exit 1   177 s  wrote checks-stream/exact.json: 39 cases, 0 errors [], 2 failed checks ['resume_2 cache hit (cached_tokens>0)', 'res
+toolchoice     exit 0     2 s  }
+smooth_c2      exit 0    24 s    disruptors: 17795tok/22026ms, 3129tok/4701ms, 3130tok/9010ms, 3146tok/13316ms
+smooth_c3      exit 0    26 s    disruptors: 17805tok/24802ms, 3124tok/4660ms, 3134tok/13711ms, 3129tok/8637ms
+decode tok/s, idle pre-window -> now: structured 160.14 -> 155.21, prose 63.89 -> 61.62, code 125.91 -> 122.13
+prefill tok/s, pre-window -> now: 2K 2,550 -> 2,540, 8K 3,036 -> 3,046, 32K 3,357 -> 3,431
+multi aggregate tok/s, pre-window -> now: c1 59.4 -> 60.4, c2 87.6 -> 89.4, c4 123.6 -> 128.0, c8 157.1 -> 160.2, c16 188.1 -> 196.7
+exact: 39 cases, 12 checks, 2 failed ['resume_2 cache hit (cached_tokens>0)', 'resume_3 cache hit (cached_tokens>0)']
+smooth_c2 agg 43.9 p95 284 p99 322 max 371 gt100 73
+smooth_c3 agg 54.3 p95 292 p99 336 max 374 gt100 126
+memory available here: 8.8 GiB
+CHECKS_EXIT=0
