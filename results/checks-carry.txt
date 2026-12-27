@@ -1,0 +1,22 @@
+smoke          exit 0     4 s  smoke: OK
+kit1           exit 0    38 s  {"prompt": "structured", "decode_tps_median": 153.55146456417523, "decode_tps_all": [153.629, 153.543, 153.551], "tokens_all": [384, 384, 384], "identical_texts
+kit2           exit 0    38 s  {"prompt": "structured", "decode_tps_median": 153.77016636768823, "decode_tps_all": [153.197, 153.77, 153.917], "tokens_all": [384, 384, 384], "identical_texts"
+prefill1       exit 0    25 s  wrote prefill1.json
+prefill2       exit 0    25 s  wrote prefill2.json
+multi          exit 0   108 s  wrote multi.json
+toolcheck      exit 0     2 s  toolcheck: OK: tags is a JSON array
+anthropic      exit 0     2 s  anthropiccheck: all ok
+prompt_reuse   exit 0    18 s  prompt_reuse: OK
+validate       exit 0    24 s  all passed
+vision_order   exit 0    23 s  {"passed": {"single": 6, "mixed": 8, "similar": 8}, "total": {"single": 6, "mixed": 8, "similar": 8}, "repeated_first": 0}
+exact          exit 0   176 s  wrote exact.json: 39 cases, 0 errors [], 0 failed checks []
+toolchoice     exit 0     3 s  }
+smooth_c2      exit 0    23 s    disruptors: 17786tok/21367ms, 3129tok/4655ms, 3129tok/14205ms, 3128tok/8945ms
+smooth_c3      exit 0    25 s    disruptors: 17760tok/24449ms, 3125tok/4720ms, 3131tok/9273ms, 3131tok/13804ms
+decode tok/s now: code 121.27, prose 61.00, structured 153.77
+prefill tok/s, v1.6.1 -> now: 2K 2,542 -> 2,512, 8K 3,041 -> 3,045, 32K 3,378 -> 3,444
+multi aggregate tok/s, v1.6.1 -> now: c1 59.0 -> 58.4, c2 88.9 -> 85.4, c4 143.8 -> 125.7, c8 157.6 -> 158.8, c16 201.8 -> 191.2
+exact: 39 cases, 12 checks, 0 failed []
+smooth_c2 agg 46.8 p95 282 p99 330 max 372 gt100 64
+smooth_c3 agg 57.0 p95 292 p99 337 max 374 gt100 123
+memory available here: 8.2 GiB

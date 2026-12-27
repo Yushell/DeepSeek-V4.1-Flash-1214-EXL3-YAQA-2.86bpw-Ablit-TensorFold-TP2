@@ -11,10 +11,10 @@ policies with skip_covered on, or delta off, behave as before.
 
 ---
 diff --git a/zig/src/sessions/store_ram.zig b/zig/src/sessions/store_ram.zig
-index cb3e2dd4..fd165008 100644
+index 76ea623a..368af369 100644
 --- a/zig/src/sessions/store_ram.zig
 +++ b/zig/src/sessions/store_ram.zig
-@@ -82,7 +82,11 @@ pub fn restoreRam(s: *Store, id: u32, slot: *Slot) !Bounded {
+@@ -95,7 +95,11 @@ pub fn restoreRam(s: *Store, id: u32, slot: *Slot) !Bounded {
          }
          try slot.push(dst);
      }
@@ -28,12 +28,12 @@ index cb3e2dd4..fd165008 100644
      s.stats.hits_ram += 1;
      return e.extra.bounded.?;
 diff --git a/zig/src/sessions/store_test.zig b/zig/src/sessions/store_test.zig
-index 13c40760..aec2e671 100644
+index c31a7249..e1f4dd8b 100644
 --- a/zig/src/sessions/store_test.zig
 +++ b/zig/src/sessions/store_test.zig
-@@ -694,3 +694,43 @@ test "find names its miss: a hit under a kept entry that holds the whole prompt
-     try testing.expectEqual(@as(u64, 300), (try r.store.find(1, a[0..305])).?.pos);
-     try testing.expect(last.reason == .ends_inside and last.shared == 305 and last.resumed == 300);
+@@ -686,3 +686,43 @@ test "findInside searches all sibling branches for the shortest fitting entry" {
+     try testing.expectEqual(short_id, nvme_hit.id);
+     try testing.expect(!nvme_hit.ram and nvme_hit.pos == 20 * page);
  }
 +
 +/// One live agent chat under the DeepSeek policy: every turn resumes from RAM and the turn before it is parked.

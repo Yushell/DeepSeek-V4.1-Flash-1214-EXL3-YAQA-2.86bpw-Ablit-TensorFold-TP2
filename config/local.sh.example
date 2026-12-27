@@ -28,18 +28,22 @@ DRAFTS=1
 SESSIONS=1
 SESSION_SLOTS=1
 SESSION_DELTA=1
-# PREFILL_SAVE_ROWS=                 # 0138 optional snapshot interval while reading a prompt; unset = off
+# SESSION_REWIND=0                   # 0138 opt-in: an edited or shortened chat resumes where it changed
+# SESSION_DISK_KEEP=2                # PR #342: newest session identity folders kept on each node at start
+# SESSION_DISK_FLOOR_GIB=            # 0152: free disk left alone on each node (unset = 8 GiB)
+# PREFILL_SAVE_ROWS=                 # 0162 optional snapshot interval while reading a prompt; unset = off
 
 # --- prompt reading ------------------------------------------------------------------------------------------------
 PREFILL_PIECES=1
 PREFILL_DECODE_ROWS=512
 PREFILL_OLDEST_PCT=25                # a long prompt keeps a quarter of each round while short ones keep arriving
+# PREFILL_OWE_ALONE=0                # 0155: prompt pieces read alone owe no debt to later joiners (default 0)
 PF_MOE_FP8=1                         # upstream 0119
 PF_MOE_BF16_Y=1                      # upstream 0120
 PF_ROUTER_TC=1                       # upstream 0120
 PF_WS_KEEP=1                         # upstream 0120
 PF_WS_FLOOR_GIB=3.0
-ENGRAM_WKV_FP8=1                     # upstream 0122
+ENGRAM_WKV_FP8=0                     # upstream 0122/0139: 0 keeps exact 16-bit engram values (measured ~1% faster here); 1 = FP8 copies
 CUDA_FUSE_DEC=1                      # upstream 0122
 SSE_PACE=1
 # STREAM_SEARCH=1                    # 1 (default) uses the shipped CUDA context-search kernel; 0 keeps Triton

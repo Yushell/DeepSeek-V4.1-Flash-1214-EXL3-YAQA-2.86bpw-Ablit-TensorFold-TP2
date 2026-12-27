@@ -1,5 +1,33 @@
 # Changelog
 
+## v1.1.0 · 2026-12-27
+
+Carry window: ten engine patches from seven open MiaAI-Lab PRs, the repository's own three patches renumbered
+`0160`-`0162`, the session-folder trim, and `ENGRAM_WKV_FP8=0` in the example settings. Image
+`tensorfold-dsv41:dsv41-mul1-tp2-7cee35c229ce` (same TensorFold `83b5b7f1` pin, 147 patches). All gates pass,
+`exact.py` 39 cases 0 errors 0 failed checks, 445 saved conversations reconciled at boot.
+
+- **Carried PRs (engine):** #316 `SESSION_REWIND` (`0138`, opt-in), #320 `ENGRAM_WKV_FP8` keeps the release values and
+  the Tensor Core kernel from 9 rows (`0139`), #331 tokenizer chat memo and opener scan (`0146`-`0147`), #338 JSON-escape
+  lookup drafts (`0150`), #339 `lin2` lanes2 kernel for 17-64 rows (`0151`), #341 full-disk sessions, PTX memory-model
+  fences, `prompt_memo` with `VISION=1` and `PREFILL_OWE_ALONE` (`0152`-`0155`).
+- **Carried PR (scripts):** #342 `SESSION_DISK_KEEP` trims older session identity folders at start (`scripts/nodes.sh`,
+  `start.sh`).
+- **Repository patches renumbered:** `0136` -> `0160`, `0137` -> `0161`, `0138` (prefill) -> `0162`; `0161` and `0162`
+  regenerated for the new patch context, engine changes unchanged. `launcher-v1.6.1.patch` rebuilt on v1.6.1 +
+  `stream-search.patch`.
+- **Settings:** `ENGRAM_WKV_FP8=0` (exact 16-bit engram; measured ~1% faster than the fixed FP8 path on this lane, at
+  157 MB/Spark). `SESSION_REWIND=0`, `PREFILL_OWE_ALONE=0`, `SESSION_DISK_KEEP=2`, `SESSION_DISK_FLOOR_GIB` unset are
+  the defaults shipped.
+- **Measured 2026-12-27 (this build):** house bench **153.8 / 61.0 / 121.3 tok/s** (structured / prose / coding; 3 passes
+  153.3-153.8 / 60.8-61.0 / 120.8-121.3; v1.6.1 + STREAM_SEARCH before the carry 155.2 / 61.6 / 121.8, same-day A/B
+  within run-to-run spread); prefill 2K/8K/32K **2,512 / 3,045 / 3,444 tok/s**; multi c1/2/4/8/16 **58.4 / 85.4 / 125.7 /
+  158.8 / 191.2 tok/s**; `validate` pass, `vision_order` 22/22, `toolchoice` pass, smoothness c2 46.8 agg p95 282 ms;
+  memory after load **10.0 GiB / 8.5 GiB**; warm start **129 s** (prepared forms reused, hash `88ae3496`).
+- **Not locally measured from the carried PRs:** #338 JSON-copy (+22-39%), #331 tokenizer TTFT (-29%), #339 4-stream
+  copy (+16.6%) shape probes; those rows are the PR authors' numbers.
+- **Not carried:** #315, #317, #321, #324, #325, #328, #334, #343, #347, #340, #345, #348.
+
 ## v1.0.0 · 2026-12-23
 
 First release as a standalone repository. It replaces the `1214/` folder that shipped inside

@@ -1,7 +1,8 @@
 # Results: what each file backs
 
-Raw JSON from the 2026-12-23 windows, sanitized (host label `spark-a`, output paths relative). Harness: the
-MiaAI-Lab v1.6.1 recipe's `tools/` and `bertholomus`'s `kit_bench.py`.
+Raw JSON from the 2026-12-23 and 2026-12-27 windows, sanitized (host label `spark-a`, output paths relative). Harness: the
+MiaAI-Lab v1.6.1 recipe's `tools/` and `bertholomus`'s `kit_bench.py`. The v1.1.0 (2026-12-27) run is the `carry-*.json`
+files and `checks-carry.txt`; the 2026-12-23 files remain for the STREAM_SEARCH comparison.
 
 | File | Backs | Command |
 |---|---|---|
@@ -17,6 +18,13 @@ MiaAI-Lab v1.6.1 recipe's `tools/` and `bertholomus`'s `kit_bench.py`.
 | `stream-validate.json` | `validate.py` outputs (generic prompts) | `python3 tools/validate.py http://127.0.0.1:8888 --model DeepSeek-V4.1-Flash-1214 --save ...` |
 | `stream-exact.json` | `exact.py` record: 39 cases, 0 errors, 10/12 checks | `python3 -I tools/exact.py record --out ... --label stream` |
 | `checks-stream.txt` | Gate summary from the window run | `checks-stream.sh stream` (sanitized log) |
+| `carry-kit1.json`, `carry-kit2.json` | House bench on v1.1.0 (153.6 / 60.5 / 120.8 and 153.8 / 61.0 / 121.3) | same `kit_bench.py` command |
+| `carry-prefill2k-8k-32k.json` | Prefill 2K / 8K / 32K on v1.1.0 (2,512 / 3,045 / 3,444 tok/s) | `python3 tools/bench.py --suite prefill --prefill-sizes 2048,8192,32768 --reps 2 --out ...` |
+| `carry-multi.json` | Multi-stream aggregate c1/2/4/8/16 on v1.1.0 (58.4 / 85.4 / 125.7 / 158.8 / 191.2) | `python3 tools/bench.py --suite multi --streams 1,2,4,8,16 --decode-tokens 256 --reps 2 --out ...` |
+| `carry-exact.json` | `exact.py` record on v1.1.0: 39 cases, 0 errors, 0 failed checks | `python3 -I tools/exact.py record --out ... --label final` |
+| `carry-validate.json` | `validate.py` outputs on v1.1.0 (all passed) | same as `stream-validate.json` |
+| `carry-smooth-c2.json`, `carry-smooth-c3.json` | `smoothness.py` interrupted c2/c3 on v1.1.0 | `python3 -I tools/smoothness.py --suite interrupted_c2 --json ...` |
+| `checks-carry.txt` | Gate summary from the v1.1.0 window run | `checks-carry.sh final` (sanitized log) |
 
 Notes:
 

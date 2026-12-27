@@ -1,11 +1,44 @@
+diff --git a/README.md b/README.md
+index 0203904..1019701 100755
+--- a/README.md
++++ b/README.md
+@@ -168,10 +168,17 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
+ | `PARALLEL` | `4` | Concurrent streams sharing the 1.5M KV pool |
+ | `PREFILL_OLDEST_PCT` | unset (`0`) | Optional minimum share (`0`–`100`) of an eligible prefill round kept for the oldest admitted prompt (try `25` if long prompts starve behind repeated short ones; larger values can delay short prompts; see [#238](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/238)) |
+ | `PREFILL_SHARE` | unset (`0.5`) | Share of the time a prompt being read gets while other streams decode (above `0`, at most `1`; higher = prompts are read faster, the other streams write slower; `1` = one decode step per piece, as before `0119`). With several clients at once, also consider `PREFILL_OLDEST_PCT=25` so a long prompt is not overtaken again and again by shorter ones (see [#238](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/238)) |
++| `PREFILL_SAVE_ROWS` | unset (`0`) | Optional prompt checkpoint interval (patch `0138`): while a long prompt prefills, snapshot it every this many rows (a multiple of `16`, at least `64`; `131072` suits 400K+ prompts). Only the deepest snapshot of each prompt is kept; it parks to the session disk like any session, and a retry resumes from it instead of row 0. Independently of this setting, `0138` always keeps the rows a prompt reached when its client cancels mid-prefill. A checkpoint that would fall inside an image is skipped |
+ | `SESSIONS`, `SESSION_SLOTS` | `1`, `1` | Prefix KV caching across all `PARALLEL` live slots (`TF_DSV41_SESSION_SLOTS=1`, `256 MiB` RAM + `64 GiB` NVMe `/sessions`) |
+ | `SESSION_DISK` | `1` | NVMe session tier (`1`: mounts `/sessions` on both Sparks; `.tfs` files store unencrypted prompt token IDs that remain recoverable with `tokenizer.json` and persist across `./stop.sh`; set `SESSION_DISK=0` to keep sessions RAM-only with no disk writes or `/sessions` mount) |
++| `SESSION_REWIND` | `0` | Opt-in (`1` enables): a prompt that changed in the middle (edited or forked chat; shortened chats in RAM, NVMe only when the stored entry fits within the prompt's page count) resumes at the page where it parts from a saved state instead of being read again from the start |
++| `SESSION_DISK_GIB`, `SESSION_DISK_KEEP` | `64`, `2` | Per-identity-folder NVMe cap (`64` GiB) and startup folder retention (`2` newest identity folders kept on each Spark while both ranks are stopped; deletes older ones, and more down to 1 if a full new folder plus 8 GiB headroom would not fit; `all` disables deletion) |
++| `SESSION_DISK_FLOOR_GIB` | unset (`8`) | Free space in GiB that the session store leaves alone on each Spark (`0152`). Below it, or when the disk is full, a chat is dropped from the cache instead of failing the request (`0`: no check) |
++| `PREFILL_OWE_ALONE` | `0` | `0`: prompt pieces read while no other stream is decoding owe no fairness debt to streams that join later (`0155`); `1`: legacy behavior |
++| `SESSION_DELTA` | unset (engine default: off) | `1` writes a turn's NVMe save as only the pages past the turn it resumed, with a full copy every 8th save (`TF_DSV41_SESSION_DELTA`). Needs patch `0137`: without it a chat that resumes from RAM is still written whole every turn |
+ | `SESSION_RESIDENT_GIB` | unset | Optional limit in GiB on idle session state kept in the KV pool (unset = unlimited, `0` = none idle; overrides `--prompt-cache-gib`; lower values leave more pool headroom and may increase restores) |
+ | `VISION`, `VISION_ON_WORKER`, `VISION_MAX_IMAGES` | `1`, `0`, `50` | GPU vision/video sidecar (`dsv41-vision`, up to 50 images/video frames; set `VISION_ON_WORKER=auto` to offload to the worker over CX7 whenever the worker has `>= VISION_AUTO_MARGIN_GIB` (`1.0 GiB`) more available RAM than the head, or `1` to always run on the worker; on tight hosts with large multi-image batches, lowering `VISION_MAX_IMAGES=32` bounds peak rank-0 embedding memory) |
++| `VISION_CACHE_MIB` | `128` | Prepared-image payload cache in the vision sidecar (patch `0136`; `0` disables, at most `4096`); one cache per sidecar launch, keyed by pack, model, preprocessing code and row limits |
+ | `VISION_WARMUP` | `0` | `1` encodes one synthetic 640×480 image before listening so the engine's startup memory check sees first-use RSS (allow extra time in `VISION_WAIT`; `VISION_WARMUP=1` has no effect while `VISION_IDLE_UNLOAD_S>0` — set `VISION_IDLE_UNLOAD_S=0` to keep the warm-up) |
+ | `VISION_MALLOC_TUNING` | `1` | `1` (default) passes glibc `MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_=131072`, `MALLOC_TRIM_THRESHOLD_=131072` to the vision sidecar only to reduce retained host memory (`0` disables) |
+ | `VISION_EMBED_CACHE_MIB` | `0` | Opt-in bounded CPU LRU embedding cache in `vision_encoder.py` (`0`–`4096` MiB of BF16 payloads; `0` disables; cleared on idle unload; retained across requests in sidecar process memory) |
 diff --git a/scripts/config.sh b/scripts/config.sh
-index e657656..ad02cdd 100755
+index 95a83ff..7b533db 100755
 --- a/scripts/config.sh
 +++ b/scripts/config.sh
-@@ -139,12 +139,19 @@ SESSION_MARKS="${SESSION_MARKS:-0}"
+@@ -136,15 +136,32 @@ SESSION_RESIDENT_GIB="${SESSION_RESIDENT_GIB:-${TF_DSV41_SESSION_RESIDENT_GIB:-}
+ SESSION_RAM_MIB="${SESSION_RAM_MIB:-256}"
+ # 0090: extra prompt snapshots at the system block and a rewind point (0 = off, 1 = on)
+ SESSION_MARKS="${SESSION_MARKS:-0}"
++# 0138: opt-in; a prompt that changed in the middle (edited or forked chat; shortened chats in RAM, NVMe only when the stored entry fits in the prompt's pages)
++# resumes at the page where it parts from a saved state, after 2,672 rows of encoder work; 0 (default) = read from an older state or from the start
++SESSION_REWIND="${SESSION_REWIND:-0}"
  # NVMe session persistence tier (1: write/resume under /sessions on both Sparks; 0: RAM-only sessions, no disk writes)
  SESSION_DISK="${SESSION_DISK:-1}"
  SESSION_DISK_GIB="${SESSION_DISK_GIB:-64}"
++# The cap above is per identity folder; a new image or cache-relevant setting starts another. Each start keeps this many
++# of the newest folders on each Spark and deletes the rest (session_cache_check in scripts/nodes.sh); all = never delete.
++SESSION_DISK_KEEP="${SESSION_DISK_KEEP:-2}"
++# 0152: free disk space (GiB) the session store leaves alone on each Spark (unset = engine's 8; 0 = no check)
++SESSION_DISK_FLOOR_GIB="${SESSION_DISK_FLOOR_GIB:-${TF_DSV41_SESSION_DISK_FLOOR_GIB:-}}"
 +# 0137: write a turn's session file as the pages past the turn it resumed (a whole file after at most 8 of those), not
 +# the whole conversation every turn. Unset = the engine's default (off), 0 = off, 1 = on.
 +SESSION_DELTA="${SESSION_DELTA:-${TF_DSV41_SESSION_DELTA:-}}"
@@ -15,6 +48,8 @@ index e657656..ad02cdd 100755
  PREFILL_OLDEST_PCT="${PREFILL_OLDEST_PCT:-${TF_DSV41_PREFILL_OLDEST_PCT:-}}"
  # 0119: optional share of the time prefill pieces get while other streams decode (above 0, at most 1; unset = the engine's 0.5)
  PREFILL_SHARE="${PREFILL_SHARE:-${TF_DSV41_PREFILL_SHARE:-}}"
++# 0155: 0 = prompt pieces read while nobody decodes owe no debt to later joiners (1 = legacy debt)
++PREFILL_OWE_ALONE="${PREFILL_OWE_ALONE:-${TF_DSV41_PREFILL_OWE_ALONE:-0}}"
 +# 0138: a long prompt's snapshot every PREFILL_SAVE_ROWS rows while it prefills, only the deepest kept (in RAM or parked
 +# on the session disk), so a retry resumes there. Unset or 0 = off; else a multiple of 16, at least 64. 0138 also always
 +# keeps the rows a prompt reached when its client cancels mid-prefill; this setting does not turn that off.
@@ -22,7 +57,7 @@ index e657656..ad02cdd 100755
  SSE_PACE="${SSE_PACE:-1}"
  ENGRAM_GATE="${ENGRAM_GATE:-1}"
  ENGRAM_WARM="${ENGRAM_WARM:-1}"
-@@ -267,6 +274,7 @@ VISION_ADAPTIVE_TOKENS="${VISION_ADAPTIVE_TOKENS:-0}"
+@@ -270,6 +287,7 @@ VISION_ADAPTIVE_TOKENS="${VISION_ADAPTIVE_TOKENS:-0}"
  _VISION_IDLE_UNLOAD_EXPLICIT=0
  [[ -n "${VISION_IDLE_UNLOAD_S:-}" ]] && _VISION_IDLE_UNLOAD_EXPLICIT=1
  VISION_IDLE_UNLOAD_S="${VISION_IDLE_UNLOAD_S:-$([[ "$VISION_ON_WORKER" == 1 ]] && echo 60 || echo 0)}"
@@ -30,7 +65,7 @@ index e657656..ad02cdd 100755
  VISION_WAIT="${VISION_WAIT:-300}"
  SECCOMP_IO_URING="${SECCOMP_IO_URING:-1}"
  # spark-attic (https://github.com/bertholomus/spark-attic): lend unused GB10 display carveout to KV pool.
-@@ -382,6 +390,7 @@ check_runtime_memory_knobs() {
+@@ -385,6 +403,7 @@ check_runtime_memory_knobs() {
    check_nonneg_finite_gib SERVE_DIP_GIB "$SERVE_DIP_GIB"
    check_nonneg_finite_gib POST_BOOT_GIB "$POST_BOOT_GIB"
    check_nonneg_finite_gib SESSION_RESIDENT_GIB "$SESSION_RESIDENT_GIB"
@@ -38,10 +73,19 @@ index e657656..ad02cdd 100755
    check_nonneg_finite_gib PF_WS_FLOOR_GIB "$PF_WS_FLOOR_GIB"
    check_nonneg_finite_gib GRAPH_FLOOR_GIB "$GRAPH_FLOOR_GIB"
    LC_ALL=C awk -v h="$FLOOR_HARD_GIB" -v f="$FLOOR_GIB" 'BEGIN { exit !(h > 0 && h <= f) }' \
-@@ -516,8 +525,10 @@ dsv41_engine_env() {
+@@ -459,6 +478,7 @@ dsv41_engine_env() {
+     "TF_DSV41_SESSION_SLOTS=$SESSION_SLOTS"
+     "TF_DSV41_SESSION_RAM_MIB=$SESSION_RAM_MIB"
+     "TF_DSV41_SESSION_MARKS=$SESSION_MARKS"
++    "TF_DSV41_SESSION_REWIND=$SESSION_REWIND"
+     "TF_DSV41_PREFILL_PIECES=$PREFILL_PIECES"
+     "TF_DSV41_PREFILL_DECODE_ROWS=$PREFILL_DECODE_ROWS"
+     "TF_SSE_PACE=$SSE_PACE"
+@@ -519,14 +539,18 @@ dsv41_engine_env() {
    [[ -z "${SERVE_DIP_GIB:-${TF_DSV41_SERVE_DIP_GIB:-}}" ]] || _out+=("TF_DSV41_SERVE_DIP_GIB=${SERVE_DIP_GIB:-$TF_DSV41_SERVE_DIP_GIB}")
    [[ -z "$PREFILL_OLDEST_PCT" ]] || _out+=("TF_DSV41_PREFILL_OLDEST_PCT=$PREFILL_OLDEST_PCT")
    [[ -z "$PREFILL_SHARE" ]] || _out+=("TF_DSV41_PREFILL_SHARE=$PREFILL_SHARE")
++  [[ -z "$PREFILL_OWE_ALONE" ]] || _out+=("TF_DSV41_PREFILL_OWE_ALONE=$PREFILL_OWE_ALONE")
 +  [[ -z "$PREFILL_SAVE_ROWS" ]] || _out+=("TF_DSV41_PREFILL_SAVE_ROWS=$PREFILL_SAVE_ROWS")
    [[ -z "$POST_BOOT_GIB" ]] || _out+=("TF_DSV41_POST_BOOT_GIB=$POST_BOOT_GIB")
    [[ -z "$SESSION_RESIDENT_GIB" ]] || _out+=("TF_DSV41_SESSION_RESIDENT_GIB=$SESSION_RESIDENT_GIB")
@@ -49,11 +93,142 @@ index e657656..ad02cdd 100755
    if [[ "$SESSION_DISK" == 1 ]]; then
      _out+=(
        "TF_DSV41_SESSION_DISK=/sessions"
+       "TF_DSV41_SESSION_DISK_GIB=$SESSION_DISK_GIB"
+       "TF_DSV41_SESSION_DISK_MIN=1024"
+     )
++    [[ -z "$SESSION_DISK_FLOOR_GIB" ]] || _out+=("TF_DSV41_SESSION_DISK_FLOOR_GIB=$SESSION_DISK_FLOOR_GIB")
+   fi
+   [[ -z "$PF_WS_FLOOR_GIB" ]] || _out+=("TF_DSV41_PF_WS_FLOOR_GIB=$PF_WS_FLOOR_GIB")
+   [[ -z "$GRAPH_FLOOR_GIB" ]] || _out+=("TF_DSV41_GRAPH_FLOOR_GIB=$GRAPH_FLOOR_GIB")
+diff --git a/scripts/local.sh.example b/scripts/local.sh.example
+index e2bf25c..b15ebe1 100755
+--- a/scripts/local.sh.example
++++ b/scripts/local.sh.example
+@@ -53,7 +53,10 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
+ # SESSIONS=1
+ # SESSION_SLOTS=1
+ # SESSION_DISK=1                 # 0: RAM-only sessions (leaves TF_DSV41_SESSION_DISK unset and skips /sessions mount; default 1 writes unencrypted token IDs under /sessions that persist across ./stop.sh)
++# SESSION_DISK_GIB=64            # per-identity-folder NVMe session cap in GiB
++# SESSION_DISK_KEEP=2            # newest session identity folders kept on each Spark at start (1..999 or all)
+ # SESSION_RESIDENT_GIB=          # optional cap in GiB on idle KV sessions (unset: unlimited, 0: none idle)
++# SESSION_REWIND=0               # opt-in (1: an edited chat resumes where it changed; NVMe entries only when they fit the prompt's pages)
+ # SESSION_MARKS=1    # 0090 opt-in (default 0): optional extra system-prefix and long-prompt rewind snapshots
+ 
+ # Vision & video sidecar (defaults: enabled on 127.0.0.1:18950, up to 50 images/frames, 40K visual tokens).
+diff --git a/scripts/nodes.sh b/scripts/nodes.sh
+index 4671171..4295dd3 100755
+--- a/scripts/nodes.sh
++++ b/scripts/nodes.sh
+@@ -537,3 +537,92 @@ with socket.create_connection((host, int(port)), timeout=2) as s:
+         raise ValueError("unexpected pong")
+ PY
+ }
++
++# ---------------------------------------------------------------- session cache disk guard
++# SESSION_DISK_GIB caps one identity folder, and every new image or cache-relevant setting starts another without
++# deleting the last one. While both ranks are stopped, start.sh keeps the SESSION_DISK_KEEP newest folders on each
++# Spark, then deletes older ones until a full new folder fits with 8 GiB of headroom. The newest folder always stays,
++# and it warns without blocking start if space is still short.
++
++# session_cache_trim <dir> <keep|all> <want KiB free>: runs as root inside the image (the folders are root's, mode 700),
++# so its definition is sent there. It touches only real folders with a 16-digit hexadecimal name that hold nothing but
++# rank folders. Prints one line per folder and the free space left.
++session_cache_trim() {
++  local dir=$1 keep=$2 want=$3 line d kib i stamp
++  local -a names=()
++  [[ -d "$dir" && -n "$want" ]] || { echo "no session folder at $dir"; return 1; }
++  free_kib() { df -Pk -- "$dir" | awk 'NR == 2 {print $4}'; }
++  gib() { awk -v k="$1" 'BEGIN {printf "%.1f", k / 1048576}'; }
++  drop() {
++    kib=$(du -sk -- "$dir/$1" | cut -f1)
++    if rm -rf --one-file-system -- "${dir:?}/$1"; then echo "removed $1 ($(gib "$kib") GiB)"; else echo "could not remove $1"; return 1; fi
++  }
++  while IFS= read -r line; do names+=("${line#* }"); done < <(
++    for d in "$dir"/*; do
++      [[ -d "$d" && ! -L "$d" && "${d##*/}" =~ ^[0-9a-f]{16}$ ]] || continue
++      [[ -z "$(find "$d" -mindepth 1 -maxdepth 1 ! \( -type d -name 'rank[0-9]*' \) -print -quit)" ]] || continue
++      stamp=$(find "$d" -maxdepth 2 -printf '%T@\n' | LC_ALL=C sort -rn | head -n 1)
++      echo "$stamp ${d##*/}"
++    done | LC_ALL=C sort -rn)
++  if [[ "$keep" != all ]]; then
++    for (( i = ${#names[@]} - 1; i >= keep && i >= 1; i-- )); do
++      drop "${names[i]}" || return 1
++      unset "names[i]"
++    done
++    while (( ${#names[@]} > 1 && $(free_kib) < want )); do
++      i=$(( ${#names[@]} - 1 ))
++      drop "${names[i]}" || return 1
++      unset "names[i]"
++    done
++  fi
++  for d in "${names[@]}"; do echo "kept $d ($(gib "$(du -sk -- "$dir/$d" | cut -f1)") GiB)"; done
++  echo "free $(free_kib)"
++}
++
++# session_cache_state <dir>: "<folders> <KiB free>", readable without root. Runs on the worker too.
++session_cache_state() {
++  local d n=0
++  for d in "$1"/*; do [[ ! -d "$d" || -L "$d" || ! "${d##*/}" =~ ^[0-9a-f]{16}$ ]] || n=$((n + 1)); done
++  echo "$n $(df -Pk -- "$1" | awk 'NR == 2 {print $4}')"
++}
++
++check_session_disk_knobs() {
++  check_nonneg_finite_gib SESSION_DISK_GIB "$SESSION_DISK_GIB"
++  [[ "$SESSION_DISK_KEEP" == all || "$SESSION_DISK_KEEP" =~ ^[1-9][0-9]{0,2}$ ]] || \
++    die "SESSION_DISK_KEEP must be a whole number from 1 to 999, or all, not $SESSION_DISK_KEEP"
++}
++
++# session_cache_check: both Sparks, one after the other. The caller has stopped both ranks.
++session_cache_check() {
++  local r where dir state n free want out line cmd headroom_gib=8
++  [[ "$SESSIONS" == 1 && "$SESSION_DISK" == 1 ]] || return 0
++  want=$(LC_ALL=C awk -v c="$SESSION_DISK_GIB" -v f="$headroom_gib" 'BEGIN {printf "%d", (c + f) * 1048576}')
++  for r in 0 1; do
++    if (( r == 0 )); then where="this Spark"; dir=$SESSIONS_DIR; else where=$(worker_host 1); dir=$WORKER_SESSIONS_DIR; fi
++    if (( r == 0 )); then state=$(session_cache_state "$dir") || state=""
++    else state=$(worker 1 "$(declare -f session_cache_state); mkdir -p $dir && session_cache_state $dir") || state=""; fi
++    if [[ ! "$state" =~ ^[0-9]+\ [0-9]+$ ]]; then warn "cannot read the session cache's disk on $where"; continue; fi
++    n=${state% *}; free=${state#* }
++    if [[ "$SESSION_DISK_KEEP" != all ]] && (( n > SESSION_DISK_KEEP || (n > 1 && free < want) )); then
++      cmd="$(declare -f session_cache_trim); session_cache_trim /sessions $SESSION_DISK_KEEP $want"
++      if (( r == 0 )); then
++        out=$(docker run --rm --network none --entrypoint bash -v "$dir:/sessions" "$IMAGE" -c "$cmd") || out+=$'\n'"failed"
++      else
++        out=$(worker 1 "docker run --rm --network none --entrypoint bash -v $dir:/sessions $(printf '%q' "$IMAGE") -c $(printf '%q' "$cmd")") || out+=$'\n'"failed"
++      fi
++      while IFS= read -r line; do
++        case "$line" in
++          "removed "*|"kept "*) log "Session cache on $where: $line" ;;
++          "free "*) free=${line#free } ;;
++          "") ;;
++          *) warn "session cache on $where: $line" ;;
++        esac
++      done <<<"$out"
++    fi
++    if (( free < want )); then
++      warn "only $(( free / 1048576 )) GiB free on $where for the session cache ($SESSION_DISK_GIB GiB cap + ${headroom_gib} GiB headroom): free some disk or lower SESSION_DISK_GIB"
++    else
++      log "Session cache on $where: $(( free / 1048576 )) GiB free (cap $SESSION_DISK_GIB GiB a folder, keeping $SESSION_DISK_KEEP)"
++    fi
++  done
++}
 diff --git a/scripts/test_scripts.py b/scripts/test_scripts.py
-index 7fd241f..07fe78f 100644
+index 7fd241f..1136758 100644
 --- a/scripts/test_scripts.py
 +++ b/scripts/test_scripts.py
-@@ -771,6 +771,32 @@ class ResidentLimit(ScriptTest):
+@@ -81,7 +81,10 @@ case "$1" in
+       grep -vxF "$last" "$d/containers" > "$d/c.$$.new" || true; mv "$d/c.$$.new" "$d/containers" ;;
+   logs) [[ -f "$d/logs.$last" ]] && cat "$d/logs.$last" || echo "a log line" ;;
+   image) [[ -e "$SIM/image" ]] || exit 1; echo image-ident ;;
+-  run) n=""; prev=""; for a in "$@"; do [[ "$prev" != --name ]] || n=$a; prev=$a; done; echo "$n" >> "$d/containers"; echo container-id ;;
++  run) if [[ "$*" == *"session_cache_trim /sessions "* ]]; then   # the disk guard's one-off container: run its script here
++         v="$*"; v=${v#* -v }; exec BASH -c "${last//session_cache_trim \/sessions /session_cache_trim ${v%%:/sessions *} }"
++       fi
++       n=""; prev=""; for a in "$@"; do [[ "$prev" != --name ]] || n=$a; prev=$a; done; echo "$n" >> "$d/containers"; echo container-id ;;
+   *) exit 0 ;;
+ esac
+ """
+@@ -771,6 +774,32 @@ class ResidentLimit(ScriptTest):
                  self.assertIn("SESSION_RESIDENT_GIB must be", out)
  
  
@@ -86,7 +261,7 @@ index 7fd241f..07fe78f 100644
  class LookupRows(ScriptTest):
      """LOOKUP_MAX_ROWS forwards TF_DSV41_MAX_ROWS and validates 2..16 before restart."""
  
-@@ -902,6 +928,31 @@ class PrefillShare(ScriptTest):
+@@ -902,6 +931,31 @@ class PrefillShare(ScriptTest):
                  self.assertIn("PREFILL_SHARE must be", out)
  
  
@@ -118,11 +293,160 @@ index 7fd241f..07fe78f 100644
  class EffortBudgets(StartRestart):
      """THINKING_BUDGET_LOW / MEDIUM forward only when non-zero and reject invalid values."""
  
+@@ -1642,6 +1696,139 @@ class PreparedOnlyKnobs(StartRestart):
+         self.assertIn("$HOME/.cache/dsv41-tensorfold/cache-model/file-digests &&", out)
+         self.assertTrue((Path(self.env["HOME"]) / ".cache" / "dsv41-tensorfold" / "cache-model" / "file-digests").is_dir())
+ 
++    def test_session_disk_floor_and_prefill_owe_alone_env_forwarding_and_validation(self):
++        code, out = self.run_script(["start.sh"], {"DRY_RUN": "1", "SESSION_DISK_FLOOR_GIB": "12.5", "PREFILL_OWE_ALONE": "0"})
++        self.assertEqual(code, 0, out)
++        self.assertIn("TF_DSV41_SESSION_DISK_FLOOR_GIB=12.5", out)
++        self.assertIn("TF_DSV41_PREFILL_OWE_ALONE=0", out)
++        for bad in ("-1", "abc"):
++            c, o = self.run_script(["start.sh"], {"DRY_RUN": "1", "SESSION_DISK_FLOOR_GIB": bad})
++            self.assertNotEqual(c, 0, o)
++            self.assertIn("SESSION_DISK_FLOOR_GIB must be a number of GiB", o)
++        c, o = self.run_script(["start.sh"], {"DRY_RUN": "1", "PREFILL_OWE_ALONE": "2"})
++        self.assertNotEqual(c, 0, o)
++        self.assertIn("PREFILL_OWE_ALONE must be 0 or 1", o)
++
++
++class SessionCacheDisk(StartRestart):
++    """start.sh keeps the newest session folders on each Spark and deletes older ones, while no rank runs."""
++    GIB = 1048576  # KiB
++    IDS = ["%016x" % i for i in range(1, 6)]  # oldest first
++
++    def setUp(self):
++        super().setUp()
++        self.free(500)
++        df = self.tmp / "bin" / "df"   # each folder in df_gib counts against the fake disk, as real ones do
++        df.write_text(f"""#!{BASH}
++free=$(cat "$SIM/df_gib"); per=$(cat "$SIM/df_folder_gib" 2>/dev/null || echo 0); n=0
++for d in "${{!#}}"/*/; do [[ ! -d "$d" ]] || n=$((n + 1)); done
++echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
++echo "disk 1 1 $(( (free - n * per) * 1048576 )) 1% /"
++""")
++        df.chmod(0o755)
++        self.dirs = {"head": self.home / ".cache/dsv41-tensorfold/sessions-model",
++                     "w1": self.sim / "home/w1/.cache/dsv41-tensorfold/sessions-model"}
++
++    def free(self, gib, folder=0):
++        (self.sim / "df_gib").write_text(str(gib))
++        (self.sim / "df_folder_gib").write_text(str(folder))
++
++    def fill(self, names, rank=None):
++        for i, (host, root) in enumerate(self.dirs.items()):
++            for age, name in enumerate(names):
++                d = root / name / f"rank{i}"
++                d.mkdir(parents=True)
++                (d / "a.kv").write_text("x")
++                for f in (d / "a.kv", d, d.parent):
++                    os.utime(f, (1000 + age, 1000 + age))
++
++    def folders(self, host):
++        return sorted(p.name for p in self.dirs[host].iterdir())
++
++    def start(self, extra=None, mode="restart"):
++        return self.run_script(["start.sh", mode], {"PREPARE": "0", **(extra or {})})
++
++    def test_keeps_the_two_newest_on_both_sparks(self):
++        self.fill(self.IDS)
++        code, out = self.start()
++        self.assertEqual(code, 0, out)
++        for host in self.dirs:
++            self.assertEqual(self.folders(host), self.IDS[-2:], out)
++        self.assertIn(f"Session cache on w1: removed {self.IDS[0]}", out)
++        self.assertEqual(sorted(self.launched()), ["head", "w1"], out)
++
++    def test_nothing_to_do_starts_no_container(self):
++        self.fill(self.IDS[:2])
++        code, out = self.start()
++        self.assertEqual(code, 0, out)
++        self.assertNotIn("session_cache_trim", (self.sim / "docker.log").read_text())
++        self.assertEqual(self.folders("head"), self.IDS[:2])
++
++    def test_short_disk_deletes_more_but_never_the_newest(self):
++        # 64 + 8 GiB wanted. 200 GiB without folders of 82 each: two leave 36, one leaves 118
++        self.fill(self.IDS[:2])
++        self.free(200, 82)
++        code, out = self.start()
++        self.assertEqual(code, 0, out)
++        for host in self.dirs:
++            self.assertEqual(self.folders(host), self.IDS[1:2], out)
++        self.assertNotIn("free some disk", out)
++
++    def test_full_disk_warns_and_still_starts(self):
++        self.fill(self.IDS[:2])
++        self.free(90, 30)   # one folder left still leaves only 60 of the 72 GiB wanted
++        code, out = self.start()
++        self.assertEqual(code, 0, out)
++        self.assertEqual(self.folders("head"), self.IDS[1:2], out)
++        self.assertEqual(out.count("free some disk or lower SESSION_DISK_GIB"), 2, out)
++
++    def test_all_keeps_everything(self):
++        self.fill(self.IDS)
++        code, out = self.start({"SESSION_DISK_KEEP": "all"})
++        self.assertEqual(code, 0, out)
++        self.assertEqual(self.folders("w1"), self.IDS)
++
++    def test_session_disk_disabled_skips_cleanup(self):
++        self.fill(self.IDS)
++        code, out = self.start({"SESSION_DISK": "0"})
++        self.assertEqual(code, 0, out)
++        self.assertNotIn("session_cache_trim", (self.sim / "docker.log").read_text())
++        self.assertEqual(self.folders("head"), self.IDS)
++        self.assertEqual(self.folders("w1"), self.IDS)
++
++    def test_foreign_entries_are_left_alone(self):
++        self.fill(self.IDS[:3])
++        root = self.dirs["head"]
++        (root / "notes").mkdir()
++        (root / "00000000000000aa").mkdir()
++        (root / "00000000000000aa" / "mine.txt").write_text("not a rank folder")
++        (root / "00000000000000bb").symlink_to(self.home)
++        code, out = self.start({"SESSION_DISK_KEEP": "1"})
++        self.assertEqual(code, 0, out)
++        self.assertEqual(self.folders("head"), [self.IDS[2], "0" * 14 + "aa", "0" * 14 + "bb", "notes"], out)
++        self.assertTrue((self.home / "model").is_dir())
++
++    def test_dry_run_and_running_server_delete_nothing(self):
++        self.fill(self.IDS)
++        code, out = self.start({"DRY_RUN": "1"})
++        self.assertEqual(code, 0, out)
++        self.assertEqual(self.folders("head"), self.IDS)
++        self.stuck("w1")
++        for h in self.dirs:
++            self.containers(h, NAME)
++        code, out = self.start()
++        self.assertNotEqual(code, 0, out)
++        self.assertEqual(self.folders("w1"), self.IDS)
++
++    def test_settings(self):
++        for var, bad in [("SESSION_DISK_KEEP", "0"), ("SESSION_DISK_KEEP", "two"), ("SESSION_DISK_GIB", "80G")]:
++            with self.subTest(var=var, bad=bad):
++                self.containers("head", NAME)
++                code, out = self.start({var: bad})
++                self.assertNotEqual(code, 0, out)
++                self.assertIn(var, out)
++                self.assertEqual(self.left("head"), [NAME])
++
+ 
+ if __name__ == "__main__":
+     unittest.main()
 diff --git a/start.sh b/start.sh
-index 7fb1b5c..5caeaa1 100755
+index 7fb1b5c..6439a45 100755
 --- a/start.sh
 +++ b/start.sh
-@@ -131,6 +131,8 @@ vision_preflight() {
+@@ -23,6 +23,8 @@ esac
+ DRY=0; [[ "${DRY_RUN:-0}" == 1 ]] && DRY=1
+ [[ "$VISION" =~ ^[01]$ ]] || die "VISION must be 0 or 1"
+ [[ "$SESSION_DISK" =~ ^[01]$ ]] || die "SESSION_DISK must be 0 or 1, not $SESSION_DISK"
++[[ -z "$SESSION_DISK_FLOOR_GIB" || "$SESSION_DISK_FLOOR_GIB" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "SESSION_DISK_FLOOR_GIB must be a number of GiB, 0 or more, not $SESSION_DISK_FLOOR_GIB"
++[[ -z "$PREFILL_OWE_ALONE" || "$PREFILL_OWE_ALONE" =~ ^[01]$ ]] || die "PREFILL_OWE_ALONE must be 0 or 1, not $PREFILL_OWE_ALONE"
+ [[ "$ENGINE_MALLOC_TUNING" =~ ^[01]$ ]] || die "ENGINE_MALLOC_TUNING must be 0 or 1"
+ [[ "$ENGINE_NCCL_TRIM" =~ ^[01]$ ]] || die "ENGINE_NCCL_TRIM must be 0 or 1"
+ [[ "$VISION_CONTAINER" != "$CONTAINER_NAME" ]] || die "VISION_CONTAINER must differ from CONTAINER_NAME"
+@@ -131,6 +133,8 @@ vision_preflight() {
      die "VISION_EMBED_CACHE_MIB must be an integer from 0 to 4096, not $VISION_EMBED_CACHE_MIB"
    [[ "$VISION_IDLE_UNLOAD_S" =~ ^(0|[1-9][0-9]{0,5})$ ]] || \
      die "VISION_IDLE_UNLOAD_S must be an integer from 0 to 999999, not $VISION_IDLE_UNLOAD_S"
@@ -131,7 +455,7 @@ index 7fb1b5c..5caeaa1 100755
    [[ "$VISION_CONTAINER" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die "invalid VISION_CONTAINER"
    for v in VISION_PORT VISION_WAIT VISION_MAX_IMAGES VISION_MAX_ROWS; do
      [[ "${!v}" =~ ^[1-9][0-9]{0,8}$ ]] || die "$v must be a positive integer"
-@@ -318,6 +320,9 @@ done
+@@ -318,8 +322,12 @@ done
  (( ${#PARALLEL} <= 2 && PARALLEL <= 16 )) || die "PARALLEL is 1 to 16, not $PARALLEL"
  [[ -z "$PREFILL_OLDEST_PCT" || "$PREFILL_OLDEST_PCT" =~ ^(0|[1-9][0-9]?|100)$ ]] || die "PREFILL_OLDEST_PCT must be a whole percentage from 0 to 100"
  [[ -z "$PREFILL_SHARE" || "$PREFILL_SHARE" =~ ^(0\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || die "PREFILL_SHARE must be a decimal above 0 and at most 1 (for example 0.65), not $PREFILL_SHARE"
@@ -140,8 +464,19 @@ index 7fb1b5c..5caeaa1 100755
 +  die "PREFILL_SAVE_ROWS must be 0 or a multiple of 16 from 64 to 9999999, not $PREFILL_SAVE_ROWS"
  [[ -z "$LOOKUP_MAX_ROWS" || "$LOOKUP_MAX_ROWS" =~ ^([2-9]|1[0-6])$ ]] || die "LOOKUP_MAX_ROWS must be an integer from 2 to 16, not $LOOKUP_MAX_ROWS"
  check_runtime_memory_knobs
++check_session_disk_knobs
  check_prepared_knobs
-@@ -808,6 +813,17 @@ if (( ATTIC_ACTIVE[0] == 1 )); then
+ for v in THINKING_BUDGET_LOW THINKING_BUDGET_MEDIUM; do
+   [[ "${!v}" =~ ^(0|[1-9][0-9]{0,9})$ ]] && (( ${!v} <= 4294967295 )) || die "$v must be an integer from 0 to 4294967295, not ${!v}"
+@@ -454,6 +462,7 @@ if (( ! DRY )); then
+       die "only $g GiB memory available on $(worker_host 1), $MIN_AVAIL_GIB GiB needed (MIN_AVAIL_GIB=0 skips this check)"
+     fi
+   fi
++  session_cache_check
+   memguard_start
+ fi
+ vision_resolve_auto
+@@ -808,6 +817,17 @@ if (( ATTIC_ACTIVE[0] == 1 )); then
      "TF_CUDA_CARVEOUT_MIB=${ATTIC_MIB[0]}"
    )
  fi

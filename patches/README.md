@@ -1,86 +1,54 @@
 # Patches for DeepSeek-V4.1-Flash-1214 (EXL3-YAQA 2.86 bpw + L10-35 overlay)
 
-Five files on top of [MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks)
+Thirteen engine patches plus two recipe patches on top of
+[MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks)
 tag **v1.6.1** (`1035d447`), which pins [ashhart/TensorFold](https://github.com/ashhart/TensorFold) at `83b5b7f1`.
-v1.6.1 already carries upstream patches `0001` to `0135`, including the earlier work this recipe used to ship on
-v1.5.2 (PRs #257, #262, #263, #267, #292 and their renumbered twins).
+v1.6.1 carries upstream patches `0001` to `0135`. v1.1.0 adds ten patches carried from seven open PRs plus the
+repository's own three, renumbered `0160` to `0162` (were `0136` to `0138`).
 
 | File | Where it goes | What it does | Where it comes from |
 |---|---|---|---|
-| `0136-dsv41-0136-bounded-prepared-image-cache-for-the-vision-sidecar.patch` | `zig/patches-upstream/` | Bounded cache of prepared image payloads keyed to the vision sidecar (`VISION_CACHE_MIB=128`). A repeated image skips preparation: 696 ms lowered to a 0.27 ms lookup, 1 entry of 1,884,160 bytes | [volfco](https://github.com/volfco), [PR #228](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/228); rebased and renumbered on v1.6.1 |
-| `0137-sessions-0137-ram-resume-delta-origin.patch` | `zig/patches-upstream/` | A turn resumed from a chat in memory writes only the pages added since the turn it resumed (`SESSION_DELTA=1`); a full copy every 8th save | this repo |
-| `0138-dsv41-0138-prefill-checkpoints-and-keep-on-cancel.patch` | `zig/patches-upstream/` | Keeps the rows a prompt reached when its client disconnects mid-prefill, so a retry resumes there; optional snapshots while reading (`PREFILL_SAVE_ROWS`, off here) | [volfco](https://github.com/volfco), [PR #267](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/267); rebased and renumbered on v1.6.1 |
-| `launcher-v1.6.1.patch` | the checkout (`git apply`) | Validates `SESSION_DELTA`, `PREFILL_SAVE_ROWS` and `VISION_CACHE_MIB` and passes them to both nodes, with tests in `scripts/test_scripts.py` | this repo |
-| `stream-search.patch` | the checkout (`git apply`) | Adds `tools/stream_search/` (a CUDA context-search kernel, its swap script and tests), the `STREAM_SEARCH` switch (default 1) and the `prepare.sh` compile, compare and swap step; also its README and `local.sh.example` hunks | [hackenschere](https://github.com/hackenschere), [PR #318](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/318) |
+| `0138-dsv41-0138-resume-edited-prompt.patch` | `zig/patches-upstream/` | Opt-in `SESSION_REWIND=1`: a chat that changed in the middle (edit, shorten, fork) resumes where it parts from a saved state; 137K chat at 90%: 56 to 7.7 s to first token | [hackenschere](https://github.com/hackenschere), [PR #316](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/316) |
+| `0139-dsv41-0139-engram-fp8-keeps-release-values.patch` | `zig/patches-upstream/` | `ENGRAM_WKV_FP8=1` packs the release's FP8 values with power-of-two scales (was 83-85% of values rounded); Tensor Core kernel from 9 rows | [hackenschere](https://github.com/hackenschere), [PR #320](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/320) |
+| `0146-tokenizer-0146-keep-a-chat-s-messages-between-normalized-role-tokens.patch`, `0147-server-0147-look-for-a-chat-s-reply-openers-once-not-from-every-turn.patch` | `zig/patches-upstream/` | Chat tokenizer memo and opener scan; short follow-ups in long chats start sooner (-29% TTFT at 100-200K) | [volfco](https://github.com/volfco), [PR #331](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/331) |
+| `0150-dsv41-0150-json-copy-shadow-lookup-proposer.patch` | `zig/patches-upstream/` | Drafts across JSON-escaped code copies (+22 to +39% tok/s author-measured) | [volfco](https://github.com/volfco), [PR #338](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/338) |
+| `0151-dsv41-0151-mid-m-lin2-multi-tile.patch` | `zig/patches-upstream/` | `lin2` lanes2 kernel covers 17-64 rows (-10.5% ms/round, +16.6% at 4-stream copy) | [volfco](https://github.com/volfco), [PR #339](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/339) |
+| `0152-sessions-0152-a-full-disk-costs-the-cache-not-the-request.patch`, `0153-dsv41-0153-ptx-mcm-acqrel-fence-router-and-x3ld-epi.patch`, `0154-server-0154-enable-prompt-memo-for-text-requests-with-vision.patch`, `0155-core-0155-prefill-owe-alone-and-runfinals-billing.patch` | `zig/patches-upstream/` | Full-disk sessions drop cache entries instead of failing requests; PTX memory-model fences; `prompt_memo` works with `VISION=1`; `PREFILL_OWE_ALONE=0` removes phantom fairness debt | [volfco](https://github.com/volfco), [PR #341](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/341) |
+| `0160-dsv41-0160-bounded-prepared-image-cache-for-the-vision-sidecar.patch` | `zig/patches-upstream/` | Bounded cache of prepared image payloads keyed to the vision sidecar (`VISION_CACHE_MIB=128`; 696 ms to 0.27 ms) | [volfco](https://github.com/volfco), [PR #228](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/228); renumbered from 0136 |
+| `0161-sessions-0161-ram-resume-delta-origin.patch` | `zig/patches-upstream/` | A turn resumed from a chat in memory writes only the pages added since the turn it resumed (`SESSION_DELTA=1`); a full copy every 8th save | this repo; renumbered from 0137 |
+| `0162-dsv41-0162-prefill-checkpoints-and-keep-on-cancel.patch` | `zig/patches-upstream/` | Keeps the rows a prompt reached when its client disconnects mid-prefill; optional snapshots (`PREFILL_SAVE_ROWS`, off here) | [volfco](https://github.com/volfco), [PR #267](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/267); renumbered from 0138, context refreshed for the carry |
+| `launcher-v1.6.1.patch` | the checkout (`git apply`) | Validates and forwards `SESSION_DELTA`, `PREFILL_SAVE_ROWS`, `VISION_CACHE_MIB`, `SESSION_REWIND`, `SESSION_DISK_KEEP`, `SESSION_DISK_FLOOR_GIB`, `PREFILL_OWE_ALONE`; PR #342's session-folder trim (`scripts/nodes.sh`, `start.sh`); tests | this repo; includes [PR #342](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/342) (volfco) |
+| `stream-search.patch` | the checkout (`git apply`) | `tools/stream_search/` CUDA context-search kernel, `STREAM_SEARCH` switch (default 1), prepare-time compile/compare/swap | [hackenschere](https://github.com/hackenschere), [PR #318](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/318) |
 
 Apply order on a fresh v1.6.1 checkout:
 
 ```bash
-cp 0136-*.patch 0137-*.patch 0138-*.patch zig/patches-upstream/
-git apply launcher-v1.6.1.patch
-git apply stream-search.patch
+cp ../lane/patches/01*.patch zig/patches-upstream/
+git apply ../lane/patches/stream-search.patch
+git apply ../lane/patches/launcher-v1.6.1.patch
 bash -c 'source scripts/config.sh; echo "$IMAGE"'
 ```
 
-The last line prints `tensorfold-dsv41:dsv41-mul1-tp2-31d8c996e15b`. The image tag is a hash of the engine pin, the
+The last line prints `tensorfold-dsv41:dsv41-mul1-tp2-7cee35c229ce`. The image tag is a hash of the engine pin, the
 Dockerfile and every file in `zig/patches-upstream/`, so a matching tag means the patch set and engine pin are what
-produced the measurements. Checked on a clean v1.6.1 clone (2026-12-23): both `git apply --check` pass,
-`scripts/test_scripts.py` runs 213 tests OK and `scripts/test_stream_search.py` passes.
+produced the measurements. Checked on a clean v1.6.1 clone (2026-12-27): 147 patches, both `git apply` pass,
+`scripts/test_scripts.py` runs 240 tests OK and `scripts/test_stream_search.py` passes. The engine stack
+(`0001`-`0162` in order, 147 files) also applies cleanly to vanilla TensorFold `83b5b7f1` and passes the Zig host
+suite (`test-dsv41-env-host` 33/33, `test-sessions-writes-host` 3/3, `test-dsv41-kv` 68/68,
+`test-prefill-service-host` 60/60, `test-lane-api-host` 1180/1180, `test-server-cpu`).
+
+Notes on the v1.1.0 carry:
+
+- `0161` and `0162` were regenerated for the new patch order (the PR stack moved the end of `store_test.zig`, the env
+  count to `134, 76, 46, 55`, and `sched.zig`/`store.zig` contexts); the engine changes are unchanged.
+- `0162` is the prefill keep-on-cancel/checkpoint patch; `0138` is the session rewind patch. Both keep the numbers the
+  open PRs assigned (`0138` collides on purpose: `0138-dsv41-0138-prefill-...` sorts before `0138-dsv41-0138-resume-...`).
+- `ENGRAM_WKV_FP8`: v1.1.0 ships `ENGRAM_WKV_FP8=0` in `config/local.sh.example` (exact 16-bit engram values; measured
+  about 1% faster than `=1` with 0139 on this lane, at 157 MB/Spark). `=1` keeps the release values with 0139.
+- `SESSION_REWIND=0` (opt-in), `PREFILL_OWE_ALONE=0`, `SESSION_DISK_KEEP=2`, `SESSION_DISK_FLOOR_GIB` unset (engine 8)
+  match the shipped `scripts/local.sh`.
+- Not carried from the open queue: #315 (DSML alias), #317 (`topk_wide`), #321/#324/#328 (opt-in prefill prefetch),
+  #325 (`ENGRAM_X8`), #343 (router exact; skipped with `PF_ROUTER_TC=1`), #334 (`top_k` only; no client `top_k`),
+  #347 (FP16 `x3gm3`; lane runs `PF_MOE_FP8=1`), #340/#345/#348.
 
 Every file here is Apache-2.0, as the recipe and TensorFold are.
-
-## 0136: bounded prepared-image cache
-
-The vision sidecar prepays an image into model rows every time it sees it. Patch `0136` keeps a small, bounded cache of
-those prepared payloads on the first node, keyed by the image content and the sidecar identity. It is off at 0 and on
-at `VISION_CACHE_MIB=128`; `VISION_EMBED_CACHE_MIB=256` (upstream v1.6.1) is the matching sidecar embedding LRU.
-
-## 0137: small saves for a chat that stays in memory
-
-- **Problem.** The newest turns of a chat stay in memory, about 22 of them here. After that, every new turn pushes an
-  older one out to NVMe on both nodes, and the next turn waits for that write. Stock, each write is the whole
-  conversation: about 1.2 GB at 700K tokens.
-- **Why the engine switch did not help.** `TF_DSV41_SESSION_DELTA=1` writes only the pages added since the save the
-  chat was opened from, but only a restore from NVMe recorded such a save. A chat in use resumes from memory, so every
-  turn was still written whole.
-- **The change.** A few lines in `zig/src/sessions/store_ram.zig`: a turn resumed from memory builds on the turn it
-  resumed. The file format, session identity and every default stay unchanged; old saves stay readable.
-- **Measured (2026-12-22).** A save at 414K to 443K tokens is 14 to 18 MB instead of 774 to 807 MB, 12 to 13 ms instead
-  of 155 to 163 ms, and 24 turns write 2.72 GB instead of about 19 GB. First token came 0.06 to 0.22 s sooner.
-- **Tests.** The patch adds a host test: a 24-turn chat gives 20 deltas out of 23 saves, under a quarter of the bytes,
-  and a new process resumes the newest saved turn through its chain.
-- **Caveat.** A small save needs the full copy before it; if that file is damaged, up to seven later saves go with it.
-  An upgrade that drops the patch goes silently back to whole saves. `scripts/session_saves.py` shows which saves are
-  deltas.
-
-## 0138: keep what a cancelled prompt already read
-
-A client that disconnects mid-prefill leaves the rows it already read on both nodes. A retry of the same prompt
-continues from there: aborting a 50,295-token prompt after 2 s kept 8,192 rows and the retry took 13.48 s; after 6 s it
-kept 22,528 rows and the retry took 9.28 s against about 15 s cold. The optional periodic snapshots
-(`PREFILL_SAVE_ROWS`, multiples of 16 from 64) are off in the settings here.
-
-## STREAM_SEARCH: faster context search for long prompts
-
-PR #318 replaces the Triton `_stream_rb2` context search, which from about 8,000 prompt tokens on searches the whole
-context for each row's 512 best keys, with a CUDA kernel that shares one unpacked key block between eight rows instead
-of two.
-
-- **Equality gate.** `prepare.sh` compiles the kernel with the image, compares its output list by list against the
-  Triton kernel on the GPU, and swaps only if no list differs (`stream search: 6 of 6 kernels swapped`). On this pair:
-  0 of 20,516 single-split and 0 of 90,516 many-split lists differed; kernel time 72.3 to 22.0 ms (3.29x) and 554.6 to
-  159.9 ms (3.47x).
-- **Measured prefill (same salt, one prompt at a time, v1.6.1 settings).** 136K prompt (130,272 tokens): 42.74 to
-  37.71 s (3,048 to 3,454 tok/s). 505K prompt (483,815 tokens): 218.84 to 159.37 s (2,211 to 3,036 tok/s). A 432K
-  needle (413,850 tokens) was exact in 134.0 s at 3,088 tok/s.
-- **Unchanged.** House bench (155.2 / 61.6 / 121.8 against 156.3 / 62.4 / 123.6 without the kernel, level), 2K/8K/32K
-  prefill, decode concurrency, replies at short context.
-- **Switch.** `STREAM_SEARCH=1` is the default; `STREAM_SEARCH=0` puts the Triton kernels back. Changing it reruns
-  `prepare.sh` at the next start. The kernel source hash is part of the prepared-state marker, so a changed kernel is
-  compared and swapped in again automatically.
-
-## Not included
-
-Open PRs #315 (DSML unoffered tool-name alias), #316 (SESSION_REWIND), #317 (wide top-k kernel for writing),
-#319 (its LIN2_CLUSTER guard) and #320 (ENGRAM_WKV_FP8 packing fix) were reviewed on 2026-12-23 and not adopted in this
-version. The 74k1 kit patches 15 to 17 and the upstream TensorFold 1.4.x Metal line are separate work.

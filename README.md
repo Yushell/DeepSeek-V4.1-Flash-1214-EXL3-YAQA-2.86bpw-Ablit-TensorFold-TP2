@@ -3,7 +3,8 @@
 A serving recipe for **DeepSeek-V4.1-Flash-1214** at 1,048,576 tokens of context, 16 streams, images, prefix caching in
 every slot, chats that survive a restart, and a CUDA context-search kernel that makes long prompts read faster. It is
 [MiaAI-Lab's v1.6.1 two-Spark recipe](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/v1.6.1)
-plus three engine patches, a launcher patch, a long-prompt kernel patch and the settings below.
+plus thirteen engine patches (ten carried from seven open MiaAI-Lab PRs in v1.1.0, plus the repository's own three,
+renumbered `0160`-`0162`), a launcher patch, a long-prompt kernel patch and the settings below.
 
 Everything here was measured on a 2x GB10 pair (128 GB unified memory each, two RoCE rails) in December 2026. The server
 listens on `:8888` and names the model `DeepSeek-V4.1-Flash-1214`. **The weights are not hosted here.**
@@ -22,11 +23,11 @@ listens on `:8888` and names the model `DeepSeek-V4.1-Flash-1214`. **The weights
 - **The engine**: [TensorFold](https://github.com/ashhart/TensorFold) by [ashhart](https://github.com/ashhart) and
   contributors, pinned at
   [`83b5b7f1`](https://github.com/ashhart/TensorFold/tree/83b5b7f186570f74066f31454b43f499d54a8628) (Apache-2.0).
-- **Patch `0136`** (bounded prepared-image vision cache): [volfco](https://github.com/volfco),
-  [PR #228](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/228), rebased to v1.6.1.
-- **Patch `0137`** (small chat saves for a chat in memory) and the launcher patch: this repo.
-- **Patch `0138`** (prefill keep-on-cancel and optional checkpoints): [volfco](https://github.com/volfco),
-  [PR #267](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/267), rebased to v1.6.1.
+- **Patches `0138` (`SESSION_REWIND`), `0139` (engram.wkv FP8 keeps the release values):** [hackenschere](https://github.com/hackenschere), [PR #316](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/316)
+  and [PR #320](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/320).
+- **Patches `0146`-`0147` (chat tokenizer memo), `0150` (JSON-escape lookup), `0151` (lin2 17-64 rows), `0152`-`0155` (full-disk sessions, PTX fence, vision prompt memo, prefill owe-alone):** [volfco](https://github.com/volfco), [PR #331](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/331), [PR #338](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/338), [PR #339](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/339) and [PR #341](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/341).
+- **Scripts (`SESSION_DISK_KEEP` session-folder trim at start):** [volfco](https://github.com/volfco), [PR #342](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/342).
+- **Patches `0160`-`0161`** (bounded prepared-image vision cache, [volfco](https://github.com/volfco), [PR #228](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/228); small chat saves for a chat in memory, this repo) and **`0162`** (prefill keep-on-cancel and optional checkpoints, [volfco](https://github.com/volfco), [PR #267](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/267)): renumbered from `0136`-`0138` in v1.1.0.
 - **`stream-search.patch`** (CUDA context-search kernel for long prompts): [hackenschere](https://github.com/hackenschere),
   [PR #318](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/318).
 - **The house bench**: `kit_bench.py` from [bertholomus](https://github.com/bertholomus)'s
@@ -36,13 +37,13 @@ listens on `:8888` and names the model `DeepSeek-V4.1-Flash-1214`. **The weights
 
 ## Results at a glance
 
-Measured 2026-12-23 on this build unless a row says otherwise.
+Measured 2026-12-27 on the v1.1.0 build unless a row says otherwise.
 
 | Metric | Result |
 |---|---|
-| House bench, 1 stream, 384 tokens, median of 3 | **structured 155.2 · prose 61.6 · coding 121.8 tok/s** (pass 1: 154.9 · 61.6 · 121.8; v1.6.1 before the kernel change 156.3 · 62.4 · 123.6, within run-to-run spread) |
-| Several streams at once, 256 tokens each, total | 1 stream 60.4 · 2 streams 89.4 · 4 streams 128.0 · 8 streams 160.2 · **16 streams 196.7 tok/s** |
-| Reading a new prompt, 2K / 8K / 32K | **2,540 / 3,046 / 3,431 tok/s** (0.78 / 2.58 / 9.15 s to first token) |
+| House bench, 1 stream, 384 tokens, median of 3 | **structured 153.8 · prose 61.0 · coding 121.3 tok/s** (v1.1.0, 2026-12-27; v1.6.1 + STREAM_SEARCH before the carry 155.2 · 61.6 · 121.8, within run-to-run spread; v1.6.1 stock 156.3 · 62.4 · 123.6) |
+| Several streams at once, 256 tokens each, total | 1 stream 58.4 · 2 streams 85.4 · 4 streams 125.7 · 8 streams 158.8 · **16 streams 191.2 tok/s** (v1.1.0, 2026-12-27; 2026-12-23 60.4 / 89.4 / 128.0 / 160.2 / 196.7) |
+| Reading a new prompt, 2K / 8K / 32K | **2,512 / 3,045 / 3,444 tok/s** (v1.1.0, 2026-12-27; 2026-12-23 2,540 / 3,046 / 3,431) |
 | Reading a very long prompt | 136K prompt (130,272 tokens) **37.71 s (3,454 tok/s)**; 505K prompt (483,815 tokens) **159.37 s (3,036 tok/s)**; before the kernel: 42.74 s and 218.84 s |
 | 432K needle | **413,850 tokens, exact, 134.0 s (3,088 tok/s)** |
 | Prompt cache in an agent chat | `prompt_reuse 40000` OK, later turns about 99% cached; a 33K-token follow-up came back in 1.1 s against 10.7 s cold (2026-12-17) |
@@ -50,14 +51,16 @@ Measured 2026-12-23 on this build unless a row says otherwise.
 | Saved per turn in a very long chat | **14 to 18 MB**, with a full copy (about 800 MB at 440K tokens) every 8th save (2026-12-22) |
 | Both nodes killed in the middle of a reply | chat resumed from NVMe, **12 of 12 planted codes recalled**, same reply as before the kill (2026-12-22) |
 | Long context (earlier builds) | 432,050-token needle in 200.5 s (2026-12-20, before `0136`-`0138`); 942,597-token needle in 659.1 s (2026-12-15, first build) |
-| Memory left after loading | **10.15 GiB on the first node, 8.5 GiB on the second** |
-| Start | **121.7 s** with prepared forms present (2026-12-23); 553.7 s when the forms had to be written (v1.6.1 first start) |
+| Memory left after loading | **10.0 GiB on the first node, 8.5 GiB on the second** (2026-12-27; 445 saved conversations reconciled at boot) |
+| Start | **129 s** with prepared forms present (2026-12-27; 121.7 s on 2026-12-23); 553.7 s when the forms had to be written (v1.6.1 first start) |
 | Images | 22 of 22 image-order checks |
 | Refusals | 3 of 40 on a HarmBench subset, all 4 harmless controls answered (2026-12-20, overlay r8_a2) |
 
-**Not measured:** no general quality test (MMLU, GSM8K, HumanEval or similar) has been run on this pack and overlay.
-The quality rows in the
-[1017 repository](https://github.com/Yushell/DeepSeek-V4.1-Flash-1017-2.7bpw-Keys-TensorFold-TP2) belong to that model
+**General quality (2026-12-25 panel, this pack and overlay):** MMLU-50 0.900, AIME-2025-10 1.000, HumanEval-50 0.980,
+BFCL-50 0.900; seeded MMLU-200 91.5%, GSM8K-100 97.0%. Same panel, cloud `deepseek-flash`: 0.92 / 0.800 / 0.992 / 0.880.
+Local equals the cloud within sample noise (small N: MMLU-50 about ±4%, AIME-10 about ±13%). GPQA, LiveCodeBench, IFEval
+and MBPP+ remain unmeasured. The quality rows in the
+[1017 repository](https://github.com/Yushell/DeepSeek-V4.1-Flash-1017-2.7bpw-Keys-TensorFold-PT2) belong to that model
 and do not carry over. See [What is not measured here](#what-is-not-measured-here).
 
 ## What this adds to stock v1.6.1
@@ -65,10 +68,17 @@ and do not carry over. See [What is not measured here](#what-is-not-measured-her
 | Change | What you get | Setting |
 |---|---|---|
 | `stream-search.patch` (PR #318) | Long prompts read faster: 136K 42.74 to 37.71 s, 505K 218.84 to 159.37 s; decode, short prompts and replies unchanged | `STREAM_SEARCH=1` (default), `0` restores Triton |
-| `0136` | A repeated image is not prepared again (0.27 ms lookup against 696 ms preparation) | `VISION_CACHE_MIB=128` |
-| `0137` | Small chat saves for a chat in memory (next section) | `SESSION_DELTA=1` |
-| `0138` | A retry after a client timeout continues from the rows already read; optional periodic snapshots | `PREFILL_SAVE_ROWS` unset (off) |
-| Launcher patch | Checks `VISION_CACHE_MIB`, `SESSION_DELTA`, `PREFILL_SAVE_ROWS` and passes them to both nodes, with tests | always on |
+| `0160` (`0136`) | A repeated image is not prepared again (0.27 ms lookup against 696 ms preparation) | `VISION_CACHE_MIB=128` |
+| `0161` (`0137`) | Small chat saves for a chat in memory (next section) | `SESSION_DELTA=1` |
+| `0162` (`0138`) | A retry after a client timeout continues from the rows already read; optional periodic snapshots | `PREFILL_SAVE_ROWS` unset (off) |
+| `0138` (`SESSION_REWIND`, PR #316) | Opt-in: an edited or shortened chat resumes where it changed instead of reading from the start (56 to 7.7 s at 90% of a 137K chat) | `SESSION_REWIND=0` (default), `1` enables |
+| `0139` (PR #320) | `ENGRAM_WKV_FP8=1` keeps the release's FP8 values; the Tensor Core kernel from 9 rows | `ENGRAM_WKV_FP8=0` here (exact 16-bit, measured about 1% faster on this lane) |
+| `0146`-`0147` (PR #331) | Chat tokenizer memo and opener scan: short follow-ups in long chats start sooner (-29% TTFT at 100-200K) | always on |
+| `0150` (PR #338) | Drafts across JSON-escaped code copies | always on |
+| `0151` (PR #339) | `lin2` lanes2 kernel covers 17-64 rows | always on |
+| `0152`-`0155` (PR #341) | Full-disk sessions drop cache entries, not the request; PTX memory-model fences; `prompt_memo` works with `VISION=1`; `PREFILL_OWE_ALONE=0` | `PREFILL_OWE_ALONE=0` (default) |
+| PR #342 scripts | Keeps the newest `SESSION_DISK_KEEP=2` session identity folders on each node at start | `SESSION_DISK_KEEP=2` (default) |
+| Launcher patch | Checks and forwards `VISION_CACHE_MIB`, `SESSION_DELTA`, `PREFILL_SAVE_ROWS`, `SESSION_REWIND`, `SESSION_DISK_KEEP`, `SESSION_DISK_FLOOR_GIB`, `PREFILL_OWE_ALONE`, with tests | always on |
 
 Details, sources and the exact differences from each PR: [patches/README.md](patches/README.md).
 
@@ -129,13 +139,14 @@ its numbers allow about 98 GiB a node for prepared weights and 64 GiB for saved 
    git clone --branch v1.6.1 https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks dsv41-1214
    git clone https://github.com/Yushell/DeepSeek-V4.1-Flash-1214-EXL3-YAQA-2.86bpw-Ablit-TensorFold-TP2 lane
    cd dsv41-1214
-   cp ../lane/patches/0136-*.patch ../lane/patches/0137-*.patch ../lane/patches/0138-*.patch zig/patches-upstream/
-   git apply ../lane/patches/launcher-v1.6.1.patch
+   cp ../lane/patches/01*.patch zig/patches-upstream/
    git apply ../lane/patches/stream-search.patch
+   git apply ../lane/patches/launcher-v1.6.1.patch
    bash -c 'source scripts/config.sh; echo "$IMAGE"'
    ```
 
-   The last line must print `tensorfold-dsv41:dsv41-mul1-tp2-31d8c996e15b`. That tag is a hash of the patches, the
+   The last line must print `tensorfold-dsv41:dsv41-mul1-tp2-7cee35c229ce`. (Apply `stream-search.patch` before the
+   launcher patch; the launcher patch was built on top of it.) That tag is a hash of the patches, the
    Dockerfile and the engine pin, so a match means the build is the one measured here.
 
 2. **Get the weights** on the first node, about 194 GiB:
@@ -273,13 +284,20 @@ chat --recall --label after --out recall-after.json
   and its [CREDITS.md](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/blob/v1.6.1/CREDITS.md).
 - Engine: [TensorFold](https://github.com/ashhart/TensorFold) by [ashhart](https://github.com/ashhart) and contributors,
   pinned at [`83b5b7f1`](https://github.com/ashhart/TensorFold/tree/83b5b7f186570f74066f31454b43f499d54a8628).
-- Patch `0136`: [volfco](https://github.com/volfco),
-  [PR #228](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/228).
-- Patch `0138`: [volfco](https://github.com/volfco),
-  [PR #267](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/267).
+- Patches `0160`, `0162`, `0138`, `0139`: [volfco](https://github.com/volfco) and [hackenschere](https://github.com/hackenschere),
+  [PR #228](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/228),
+  [PR #267](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/267),
+  [PR #316](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/316),
+  [PR #320](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/320).
+- Patches `0146`-`0147`, `0150`-`0155` and the session-folder trim: [volfco](https://github.com/volfco),
+  [PR #331](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/331),
+  [PR #338](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/338),
+  [PR #339](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/339),
+  [PR #341](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/341),
+  [PR #342](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/342).
+- Patch `0161` and the launcher patch: this repository.
 - `stream-search.patch`: [hackenschere](https://github.com/hackenschere),
   [PR #318](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/318).
-- Patch `0137` and the launcher patch: this repository.
 - House bench: `kit_bench.py` from [bertholomus](https://github.com/bertholomus),
   [deepseek-v4.1-tensorfold-tp2-2xgb10](https://github.com/bertholomus/deepseek-v4.1-tensorfold-tp2-2xgb10).
 - EXL3 format: [exllamav3](https://github.com/turboderp-org/exllamav3) by
