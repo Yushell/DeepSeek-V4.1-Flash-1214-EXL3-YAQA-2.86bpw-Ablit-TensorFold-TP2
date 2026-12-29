@@ -1,0 +1,47 @@
+{
+ "url": "http://127.0.0.1:8888",
+ "model": "DeepSeek-V4.1-Flash-1214",
+ "salt": "sm21008",
+ "results": [
+  {
+   "name": "interrupted_c2",
+   "streams": 2,
+   "errors": 0,
+   "error_samples": [],
+   "deltas": 839,
+   "tokens": 840,
+   "agg_tok_s": 46.314006250047136,
+   "p50_ms": 20.625233999453485,
+   "p95_ms": 187.37455722875933,
+   "p99_ms": 546.0541558661498,
+   "max_ms": 835.2897650329396,
+   "gt100": 63,
+   "gt200": 40,
+   "gt500": 12,
+   "avg_ttft_ms": 254.71625200589187,
+   "wall_s": 18.393652605009265,
+   "disruptors": [
+    {
+     "prompt_tokens": 17792,
+     "ttft_ms": 15630.7,
+     "error": null
+    },
+    {
+     "prompt_tokens": 3139,
+     "ttft_ms": 9753.4,
+     "error": null
+    },
+    {
+     "prompt_tokens": 3126,
+     "ttft_ms": 7297.9,
+     "error": null
+    },
+    {
+     "prompt_tokens": 3128,
+     "ttft_ms": 6947.3,
+     "error": null
+    }
+   ]
+  }
+ ]
+}

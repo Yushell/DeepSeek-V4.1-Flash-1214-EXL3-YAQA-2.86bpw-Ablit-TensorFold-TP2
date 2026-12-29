@@ -1,0 +1,30 @@
+{
+ "auto": {
+  "prompt_tokens": 307,
+  "cached_tokens": 0,
+  "completion_tokens": 60,
+  "finish": "tool_calls",
+  "tool_calls": 1,
+  "raw_dsml": false,
+  "content": ""
+ },
+ "none_1": {
+  "prompt_tokens": 307,
+  "cached_tokens": 304,
+  "completion_tokens": 60,
+  "finish": "stop",
+  "tool_calls": 0,
+  "raw_dsml": false,
+  "content": ""
+ },
+ "none_2": {
+  "prompt_tokens": 307,
+  "cached_tokens": 304,
+  "completion_tokens": 60,
+  "finish": "stop",
+  "tool_calls": 0,
+  "raw_dsml": false,
+  "content": ""
+ },
+ "pass": true
+}

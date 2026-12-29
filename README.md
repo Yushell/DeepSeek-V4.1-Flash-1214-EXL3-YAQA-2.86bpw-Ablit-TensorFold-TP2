@@ -3,8 +3,7 @@
 A serving recipe for **DeepSeek-V4.1-Flash-1214** at 1,048,576 tokens of context, 16 streams, images, prefix caching in
 every slot, chats that survive a restart, and a CUDA context-search kernel that makes long prompts read faster. It is
 [MiaAI-Lab's v1.6.1 two-Spark recipe](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/tree/v1.6.1)
-plus thirteen engine patches (ten carried from seven open MiaAI-Lab PRs in v1.1.0, plus the repository's own three,
-renumbered `0160`-`0162`), a launcher patch, a long-prompt kernel patch and the settings below.
+plus PLI Labs' 63-patch reading/decode set (`0201`-`0263`), hackenschere's `0137` and `0138`, eleven rebased lab patches (`0301`-`0311`), a launcher patch, a long-prompt kernel patch and the settings below.
 
 Everything here was measured on a 2x GB10 pair (128 GB unified memory each, two RoCE rails) in December 2026. The server
 listens on `:8888` and names the model `DeepSeek-V4.1-Flash-1214`. **The weights are not hosted here.**
@@ -23,6 +22,7 @@ listens on `:8888` and names the model `DeepSeek-V4.1-Flash-1214`. **The weights
 - **The engine**: [TensorFold](https://github.com/ashhart/TensorFold) by [ashhart](https://github.com/ashhart) and
   contributors, pinned at
   [`83b5b7f1`](https://github.com/ashhart/TensorFold/tree/83b5b7f186570f74066f31454b43f499d54a8628) (Apache-2.0).
+- **Engine patches `0201`-`0263` (the reading and writing set) and patch `0137`:** [PLI Labs](https://github.com/ProprietaryLegal) / [DGX-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-EXL3-2xDGX-Spark-TP2](https://github.com/ProprietaryLegal/DGX-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-EXL3-2xDGX-Spark-TP2) (Apache-2.0); `0137` from its recipe patches, authored by [hackenschere](https://github.com/hackenschere).
 - **Patches `0138` (`SESSION_REWIND`), `0139` (engram.wkv FP8 keeps the release values):** [hackenschere](https://github.com/hackenschere), [PR #316](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/316)
   and [PR #320](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/320).
 - **Patches `0146`-`0147` (chat tokenizer memo), `0150` (JSON-escape lookup), `0151` (lin2 17-64 rows), `0152`-`0155` (full-disk sessions, PTX fence, vision prompt memo, prefill owe-alone):** [volfco](https://github.com/volfco), [PR #331](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/331), [PR #338](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/338), [PR #339](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/339) and [PR #341](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/pull/341).
@@ -37,24 +37,20 @@ listens on `:8888` and names the model `DeepSeek-V4.1-Flash-1214`. **The weights
 
 ## Results at a glance
 
-Measured 2026-12-27 on the v1.1.0 build unless a row says otherwise.
+Measured 2026-12-28 on the v2.0.0 build unless a row says otherwise. Previous v1.1.0 rows are kept in `results/`.
 
 | Metric | Result |
 |---|---|
-| House bench, 1 stream, 384 tokens, median of 3 | **structured 153.8 · prose 61.0 · coding 121.3 tok/s** (v1.1.0, 2026-12-27; v1.6.1 + STREAM_SEARCH before the carry 155.2 · 61.6 · 121.8, within run-to-run spread; v1.6.1 stock 156.3 · 62.4 · 123.6) |
-| Several streams at once, 256 tokens each, total | 1 stream 58.4 · 2 streams 85.4 · 4 streams 125.7 · 8 streams 158.8 · **16 streams 191.2 tok/s** (v1.1.0, 2026-12-27; 2026-12-23 60.4 / 89.4 / 128.0 / 160.2 / 196.7) |
-| Reading a new prompt, 2K / 8K / 32K | **2,512 / 3,045 / 3,444 tok/s** (v1.1.0, 2026-12-27; 2026-12-23 2,540 / 3,046 / 3,431) |
-| Reading a very long prompt | 136K prompt (130,272 tokens) **37.71 s (3,454 tok/s)**; 505K prompt (483,815 tokens) **159.37 s (3,036 tok/s)**; before the kernel: 42.74 s and 218.84 s |
-| 432K needle | **413,850 tokens, exact, 134.0 s (3,088 tok/s)** |
-| Prompt cache in an agent chat | `prompt_reuse 40000` OK, later turns about 99% cached; a 33K-token follow-up came back in 1.1 s against 10.7 s cold (2026-12-17) |
-| Follow-up in a very long chat, first token | median **1.7 s** at 415K to 469K tokens, **2.0 s** at 476K to 502K (2026-12-22) |
-| Saved per turn in a very long chat | **14 to 18 MB**, with a full copy (about 800 MB at 440K tokens) every 8th save (2026-12-22) |
-| Both nodes killed in the middle of a reply | chat resumed from NVMe, **12 of 12 planted codes recalled**, same reply as before the kill (2026-12-22) |
-| Long context (earlier builds) | 432,050-token needle in 200.5 s (2026-12-20, before `0136`-`0138`); 942,597-token needle in 659.1 s (2026-12-15, first build) |
-| Memory left after loading | **10.0 GiB on the first node, 8.5 GiB on the second** (2026-12-27; 445 saved conversations reconciled at boot) |
-| Start | **129 s** with prepared forms present (2026-12-27; 121.7 s on 2026-12-23); 553.7 s when the forms had to be written (v1.6.1 first start) |
+| House bench, 1 stream, 384 tokens, median of 3 | **structured 157.2 · prose 62.8 · coding 124.0 tok/s** (v2.0.0, 2026-12-28; v1.1.0 153.8 · 61.0 · 121.3) |
+| Several streams at once, 256 tokens each, total | 1 stream 59.8 · 2 streams 95.4 · 4 streams 136.3 · 8 streams 181.0 · **16 streams 212.8 tok/s** (v2.0.0; v1.1.0 58.4 / 85.4 / 125.7 / 158.8 / 191.2) |
+| Reading a new prompt, 2K / 8K / 32K | **3,031 / 4,240 / 4,453 tok/s** (v2.0.0; +19 / +39 / +29 % over v1.1.0 2,512 / 3,045 / 3,444) |
+| Reading a long prompt | 43K **9.4 s (4,384 tok/s)**; 98K **21.2 s (4,444 tok/s)** (v2.0.0); 136K 37.71 s and 483K 159.37 s on the 2026-12-23 kernel (not re-run) |
+| 432K needle | 413,850 tokens exact, 134.0 s (2026-12-20, before v2.0.0) |
+| Prompt cache in an agent chat | `prompt_reuse 40000` OK: 33,027-token chat cold 0.6 s, resumed 0.3-0.4 s at 100 % (2026-12-28) |
+| Memory left after loading | active ~111.6 GB unified per node; 5.7 GiB available after checks; prepared key `73fee4da...` (98 GiB); warm boot **40.1 s** (2026-12-28) |
 | Images | 22 of 22 image-order checks |
 | Refusals | 3 of 40 on a HarmBench subset, all 4 harmless controls answered (2026-12-20, overlay r8_a2) |
+| Smoothness, mixed read + replies | p95 284 -> **187 ms**, avg TTFT 456 -> **255 ms**, but p99/max 329/374 -> **546/835 ms** (12 gaps >500 ms vs 0) (v2.0.0 vs v1.1.0) |
 
 **General quality (2026-12-25 panel, this pack and overlay):** MMLU-50 0.900, AIME-2025-10 1.000, HumanEval-50 0.980,
 BFCL-50 0.900; seeded MMLU-200 91.5%, GSM8K-100 97.0%. Same panel, cloud `deepseek-flash`: 0.92 / 0.800 / 0.992 / 0.880.
@@ -67,18 +63,21 @@ and do not carry over. See [What is not measured here](#what-is-not-measured-her
 
 | Change | What you get | Setting |
 |---|---|---|
-| `stream-search.patch` (PR #318) | Long prompts read faster: 136K 42.74 to 37.71 s, 505K 218.84 to 159.37 s; decode, short prompts and replies unchanged | `STREAM_SEARCH=1` (default), `0` restores Triton |
-| `0160` (`0136`) | A repeated image is not prepared again (0.27 ms lookup against 696 ms preparation) | `VISION_CACHE_MIB=128` |
-| `0161` (`0137`) | Small chat saves for a chat in memory (next section) | `SESSION_DELTA=1` |
-| `0162` (`0138`) | A retry after a client timeout continues from the rows already read; optional periodic snapshots | `PREFILL_SAVE_ROWS` unset (off) |
-| `0138` (`SESSION_REWIND`, PR #316) | Opt-in: an edited or shortened chat resumes where it changed instead of reading from the start (56 to 7.7 s at 90% of a 137K chat) | `SESSION_REWIND=0` (default), `1` enables |
-| `0139` (PR #320) | `ENGRAM_WKV_FP8=1` keeps the release's FP8 values; the Tensor Core kernel from 9 rows | `ENGRAM_WKV_FP8=0` here (exact 16-bit, measured about 1% faster on this lane) |
-| `0146`-`0147` (PR #331) | Chat tokenizer memo and opener scan: short follow-ups in long chats start sooner (-29% TTFT at 100-200K) | always on |
-| `0150` (PR #338) | Drafts across JSON-escaped code copies | always on |
-| `0151` (PR #339) | `lin2` lanes2 kernel covers 17-64 rows | always on |
-| `0152`-`0155` (PR #341) | Full-disk sessions drop cache entries, not the request; PTX memory-model fences; `prompt_memo` works with `VISION=1`; `PREFILL_OWE_ALONE=0` | `PREFILL_OWE_ALONE=0` (default) |
-| PR #342 scripts | Keeps the newest `SESSION_DISK_KEEP=2` session identity folders on each node at start | `SESSION_DISK_KEEP=2` (default) |
-| Launcher patch | Checks and forwards `VISION_CACHE_MIB`, `SESSION_DELTA`, `PREFILL_SAVE_ROWS`, `SESSION_REWIND`, `SESSION_DISK_KEEP`, `SESSION_DISK_FLOOR_GIB`, `PREFILL_OWE_ALONE`, with tests | always on |
+| `0201`-`0263` (PLI Labs) | Prompt reading: 2K/8K/32K 2,512/3,045/3,444 to **3,031/4,240/4,453 tok/s**; 43K 9.4 s, 98K 21.2 s; more streams (c1..c16 **59.8/95.4/136.3/181.0/212.8**); replies +2 % (house 157.2/62.8/124.0) | the `EXTRA_ENV` block in `config/local.sh.example`; `ROUTER_WIDE=1` needs `PF_ROUTER_TC=0`; `ENDING_FIRST=1` needs `PREFILL_OLDEST_PCT=0` |
+| `0137` (hackenschere) | One key selection for every context length while writing (`topk_wide`) | on |
+| `0138` (`SESSION_REWIND`, upstream #316) | Opt-in: an edited or shortened chat resumes where it changed | `SESSION_REWIND=0` default |
+| `0301` (`0139`, upstream #320) | `ENGRAM_WKV_FP8=1` keeps the release's FP8 values | `ENGRAM_WKV_FP8=0` here |
+| `0302`-`0308` (`0147`, `0150`, `0151`, `0153`, `0154`, `0161`, `0165`) | Opener scan, JSON-copy drafts, `lin2` 17-64 rows, PTX memory-model fences, `prompt_memo` with `VISION=1`, delta saves for a chat in memory, DSML auto grammar | always on |
+| `0309` (`0160`, upstream #228) | Bounded prepared-image cache for the vision sidecar | `VISION_CACHE_MIB=128` |
+| `0310` (`0166`) | Engram IO reap timeout (60 s wait default) | always on |
+| `0311` (`0169`, upstream #361) | Certified 4-bit LM-head screen | `HEAD_SCREEN=4` |
+| Launcher patch | `EXTRA_ENV` forwarding, session-folder trim, launcher checks and tests | always on |
+| `stream-search.patch` (upstream #318) | Long prompts read faster on the 2026-12-23 kernel (136K -11.8 %, 505K -27.2 %) | `STREAM_SEARCH=1` default |
+
+Not in v2.0.0: `0141` and `0142` are superseded by PLI `0217` and `0208`; `0146` by PLI `0223` TOKEN_CACHE. Deferred:
+`0152` full-disk cache cost, `0155` prefill owe-alone/finals billing, `0162` prefill checkpoints, `0163` engram/router
+launch contracts, `0168` session identity evict/disk-fault survival. `ENGRAM_X8=1` fails `EngramX8NoMatrix` and
+`SEARCH_FIRST=1` fails `SearchFirstNeedsFloatCompressor` on the YAQA pack; `NON_BOS_GUARD=1` (reply change) is left off.
 
 Details, sources and the exact differences from each PR: [patches/README.md](patches/README.md).
 

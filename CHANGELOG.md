@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.0.0 · 2026-12-28
+
+PLI window: the PLI Labs reading/decode set (`0201`-`0263`, 63 engine patches) on Mia v1.6.1, plus the eleven rebased
+carry extras `0301`-`0311`. Branch `lab/20261228-pli` `d16312c`; 210 engine patches total; image
+`tensorfold-dsv41:dsv41-mul1-tp2-4de58386807c` (same TensorFold `83b5b7f1` pin); prepared key `73fee4da...` (98 GiB,
+warm boot 40.1 s). All gates pass: smoke, toolcheck, anthropiccheck, prompt_reuse, validate, vision_order 22/22,
+`exact.py` 39 cases 0 errors 0 failed checks, toolchoice.
+
+- **Sources:** `0201`-`0263` from [PLI Labs' DGX-MegaSpeed-Honeypot recipe](https://github.com/ProprietaryLegal/DGX-MegaSpeed-Honeypot-DeepSeek-V4.1-Flash-1214-EXL3-2xDGX-Spark-TP2) (Apache-2.0), `0137` from the same set's recipe patches (hackenschere), `0138` unchanged, `0301`-`0311` rebased from the v1.1.0 set.
+- **Measured vs v1.1.0 / carry2 (2026-12-28):** house bench **157.2 / 62.8 / 124.0** structured / prose / coding (+2.4 / +2.0 / +1.7 %); prefill 2K/8K/32K **3,031 / 4,240 / 4,453 tok/s** (+19 / +39 / +29 %), 43K in 9.4 s (4,384 tok/s), 98K in 21.2 s (4,444 tok/s); multi c1/2/4/8/16 **59.8 / 95.4 / 136.3 / 181.0 / 212.8 tok/s** (+5 / +12 / +11 / +13 / +12 %). Smooth c2: p95 284 -> 187 ms, avg TTFT 456 -> 255 ms, but p99/max 329/374 -> 546/835 ms (12 gaps >500 ms vs 0).
+- **Settings:** `PREFILL_DECODE_ROWS=1024` (was 512), `PREFILL_OLDEST_PCT=0` (was 25; ENDING_FIRST needs 0), `PF_ROUTER_TC=0` (ROUTER_WIDE=1 conflicts), `COEF_LATE=1`, `LIN2_CLUSTER=1`, `MHC_PROJ_MIN_ROWS=2`, `L2PF_O_NO_IX=1`, `DENSE_PDL=1`, and the PLI `EXTRA_ENV` block. `ENGRAM_X8=0` (YAQA fails `EngramX8NoMatrix`), `SEARCH_FIRST` off (fails `SearchFirstNeedsFloatCompressor`), `NON_BOS_GUARD` off, `PREFILL_SHARE` kept 0.5.
+- **Patch set:** v1.6.1 `0001`-`0135` + `0137` + `0138` + PLI `0201`-`0263` + `0301`-`0311` (210). Superseded and dropped: `0141` (PLI `0217`), `0142` (PLI `0208`), `0146` (PLI `0223` TOKEN_CACHE). Deferred: `0152`, `0155`, `0162`, `0163`, `0168`. Port fixes: `0211` duplicate helper removed, `0310` `reapReady` call dropped (Zig error-set loop).
+- **Known incident and limit:** building the image beside the serving lane killed it (exit 137, 22:28-23:03 CST); `PREFILL_DECODE_ROWS=512` A/B gave -3.3 % prefill 32K and -6 % multi c2 with p99 unchanged, so 1024 is kept.
+
+
 ## v1.1.0 · 2026-12-27
 
 Carry window: ten engine patches from seven open MiaAI-Lab PRs, the repository's own three patches renumbered

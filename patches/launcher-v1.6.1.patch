@@ -1,30 +1,16 @@
-diff --git a/README.md b/README.md
-index 0203904..1019701 100755
---- a/README.md
-+++ b/README.md
-@@ -168,10 +168,17 @@ Settings load in order: environment → `scripts/local.sh` → `.env` → defaul
- | `PARALLEL` | `4` | Concurrent streams sharing the 1.5M KV pool |
- | `PREFILL_OLDEST_PCT` | unset (`0`) | Optional minimum share (`0`–`100`) of an eligible prefill round kept for the oldest admitted prompt (try `25` if long prompts starve behind repeated short ones; larger values can delay short prompts; see [#238](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/238)) |
- | `PREFILL_SHARE` | unset (`0.5`) | Share of the time a prompt being read gets while other streams decode (above `0`, at most `1`; higher = prompts are read faster, the other streams write slower; `1` = one decode step per piece, as before `0119`). With several clients at once, also consider `PREFILL_OLDEST_PCT=25` so a long prompt is not overtaken again and again by shorter ones (see [#238](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks/issues/238)) |
-+| `PREFILL_SAVE_ROWS` | unset (`0`) | Optional prompt checkpoint interval (patch `0138`): while a long prompt prefills, snapshot it every this many rows (a multiple of `16`, at least `64`; `131072` suits 400K+ prompts). Only the deepest snapshot of each prompt is kept; it parks to the session disk like any session, and a retry resumes from it instead of row 0. Independently of this setting, `0138` always keeps the rows a prompt reached when its client cancels mid-prefill. A checkpoint that would fall inside an image is skipped |
- | `SESSIONS`, `SESSION_SLOTS` | `1`, `1` | Prefix KV caching across all `PARALLEL` live slots (`TF_DSV41_SESSION_SLOTS=1`, `256 MiB` RAM + `64 GiB` NVMe `/sessions`) |
- | `SESSION_DISK` | `1` | NVMe session tier (`1`: mounts `/sessions` on both Sparks; `.tfs` files store unencrypted prompt token IDs that remain recoverable with `tokenizer.json` and persist across `./stop.sh`; set `SESSION_DISK=0` to keep sessions RAM-only with no disk writes or `/sessions` mount) |
-+| `SESSION_REWIND` | `0` | Opt-in (`1` enables): a prompt that changed in the middle (edited or forked chat; shortened chats in RAM, NVMe only when the stored entry fits within the prompt's page count) resumes at the page where it parts from a saved state instead of being read again from the start |
-+| `SESSION_DISK_GIB`, `SESSION_DISK_KEEP` | `64`, `2` | Per-identity-folder NVMe cap (`64` GiB) and startup folder retention (`2` newest identity folders kept on each Spark while both ranks are stopped; deletes older ones, and more down to 1 if a full new folder plus 8 GiB headroom would not fit; `all` disables deletion) |
-+| `SESSION_DISK_FLOOR_GIB` | unset (`8`) | Free space in GiB that the session store leaves alone on each Spark (`0152`). Below it, or when the disk is full, a chat is dropped from the cache instead of failing the request (`0`: no check) |
-+| `PREFILL_OWE_ALONE` | `0` | `0`: prompt pieces read while no other stream is decoding owe no fairness debt to streams that join later (`0155`); `1`: legacy behavior |
-+| `SESSION_DELTA` | unset (engine default: off) | `1` writes a turn's NVMe save as only the pages past the turn it resumed, with a full copy every 8th save (`TF_DSV41_SESSION_DELTA`). Needs patch `0137`: without it a chat that resumes from RAM is still written whole every turn |
- | `SESSION_RESIDENT_GIB` | unset | Optional limit in GiB on idle session state kept in the KV pool (unset = unlimited, `0` = none idle; overrides `--prompt-cache-gib`; lower values leave more pool headroom and may increase restores) |
- | `VISION`, `VISION_ON_WORKER`, `VISION_MAX_IMAGES` | `1`, `0`, `50` | GPU vision/video sidecar (`dsv41-vision`, up to 50 images/video frames; set `VISION_ON_WORKER=auto` to offload to the worker over CX7 whenever the worker has `>= VISION_AUTO_MARGIN_GIB` (`1.0 GiB`) more available RAM than the head, or `1` to always run on the worker; on tight hosts with large multi-image batches, lowering `VISION_MAX_IMAGES=32` bounds peak rank-0 embedding memory) |
-+| `VISION_CACHE_MIB` | `128` | Prepared-image payload cache in the vision sidecar (patch `0136`; `0` disables, at most `4096`); one cache per sidecar launch, keyed by pack, model, preprocessing code and row limits |
- | `VISION_WARMUP` | `0` | `1` encodes one synthetic 640×480 image before listening so the engine's startup memory check sees first-use RSS (allow extra time in `VISION_WAIT`; `VISION_WARMUP=1` has no effect while `VISION_IDLE_UNLOAD_S>0` — set `VISION_IDLE_UNLOAD_S=0` to keep the warm-up) |
- | `VISION_MALLOC_TUNING` | `1` | `1` (default) passes glibc `MALLOC_ARENA_MAX=2`, `MALLOC_MMAP_THRESHOLD_=131072`, `MALLOC_TRIM_THRESHOLD_=131072` to the vision sidecar only to reduce retained host memory (`0` disables) |
- | `VISION_EMBED_CACHE_MIB` | `0` | Opt-in bounded CPU LRU embedding cache in `vision_encoder.py` (`0`–`4096` MiB of BF16 payloads; `0` disables; cleared on idle unload; retained across requests in sidecar process memory) |
 diff --git a/scripts/config.sh b/scripts/config.sh
-index 95a83ff..7b533db 100755
+index e657656..191ec88 100755
 --- a/scripts/config.sh
 +++ b/scripts/config.sh
-@@ -136,15 +136,32 @@ SESSION_RESIDENT_GIB="${SESSION_RESIDENT_GIB:-${TF_DSV41_SESSION_RESIDENT_GIB:-}
+@@ -106,6 +106,7 @@ REASONING_EFFORT="${REASONING_EFFORT:-high}"
+ THINKING_BUDGET_LOW="${THINKING_BUDGET_LOW:-0}"
+ THINKING_BUDGET_MEDIUM="${THINKING_BUDGET_MEDIUM:-0}"
+ LOOP_GUARD="${LOOP_GUARD:-0}"   # 1: tensorfold --loop-guard closes reasoning that repeats itself verbatim
++LOOP_GUARD_STOP="${LOOP_GUARD_STOP:-0}"   # 1: tensorfold --loop-guard-stop finishes where a loop fires instead of forcing </think> and answering (#330)
+ # Optional default sampling flags forwarded to `tensorfold-dsv41 serve` (unset: engine defaults)
+ TEMPERATURE="${TEMPERATURE:-}"
+ TOP_P="${TOP_P:-}"
+@@ -136,15 +137,32 @@ SESSION_RESIDENT_GIB="${SESSION_RESIDENT_GIB:-${TF_DSV41_SESSION_RESIDENT_GIB:-}
  SESSION_RAM_MIB="${SESSION_RAM_MIB:-256}"
  # 0090: extra prompt snapshots at the system block and a rewind point (0 = off, 1 = on)
  SESSION_MARKS="${SESSION_MARKS:-0}"
@@ -57,7 +43,23 @@ index 95a83ff..7b533db 100755
  SSE_PACE="${SSE_PACE:-1}"
  ENGRAM_GATE="${ENGRAM_GATE:-1}"
  ENGRAM_WARM="${ENGRAM_WARM:-1}"
-@@ -270,6 +287,7 @@ VISION_ADAPTIVE_TOKENS="${VISION_ADAPTIVE_TOKENS:-0}"
+@@ -171,6 +189,7 @@ DSPARK_NARROW="${DSPARK_NARROW:-3}"
+ MARKOV_FULL="${MARKOV_FULL:-2}"
+ DRAFT_ALPHA="${DRAFT_ALPHA:-}"
+ DRAFT_BETA="${DRAFT_BETA:-}"
++HEAD_SCREEN="${HEAD_SCREEN:-${TF_DSV41_HEAD_SCREEN:-}}"
+ DRAFT_TOPP="${DRAFT_TOPP:-}"
+ PF_DENSE_FP8="${PF_DENSE_FP8:-1}"
+ PF_MOE_FP8="${PF_MOE_FP8:-0}"
+@@ -262,11 +281,15 @@ ENGINE_NCCL_TRIM="${ENGINE_NCCL_TRIM:-1}"
+ ARENA="${ARENA:-${TF_DSV41_ARENA:-pack}}"
+ EX_STACKS="${EX_STACKS:-${TF_DSV41_EX_STACKS:-1}}"
+ STREAM_LAZY="${STREAM_LAZY:-${TF_DSV41_STREAM_LAZY:-1}}"
++# STREAM_SEARCH=1: long prompts use tools/stream_search/stream_search.cu for the context search instead of the compiled Triton kernel
++# (same keys and scores in every list). prepare.sh compares both on this GPU first; 0 keeps the Triton kernel. Changing it needs prepare.sh.
++STREAM_SEARCH="${STREAM_SEARCH:-1}"
+ VISION_EMBED_CACHE_MIB="${VISION_EMBED_CACHE_MIB:-0}"
+ VISION_ADAPTIVE_TOKENS="${VISION_ADAPTIVE_TOKENS:-0}"
  _VISION_IDLE_UNLOAD_EXPLICIT=0
  [[ -n "${VISION_IDLE_UNLOAD_S:-}" ]] && _VISION_IDLE_UNLOAD_EXPLICIT=1
  VISION_IDLE_UNLOAD_S="${VISION_IDLE_UNLOAD_S:-$([[ "$VISION_ON_WORKER" == 1 ]] && echo 60 || echo 0)}"
@@ -65,7 +67,7 @@ index 95a83ff..7b533db 100755
  VISION_WAIT="${VISION_WAIT:-300}"
  SECCOMP_IO_URING="${SECCOMP_IO_URING:-1}"
  # spark-attic (https://github.com/bertholomus/spark-attic): lend unused GB10 display carveout to KV pool.
-@@ -385,6 +403,7 @@ check_runtime_memory_knobs() {
+@@ -382,6 +405,7 @@ check_runtime_memory_knobs() {
    check_nonneg_finite_gib SERVE_DIP_GIB "$SERVE_DIP_GIB"
    check_nonneg_finite_gib POST_BOOT_GIB "$POST_BOOT_GIB"
    check_nonneg_finite_gib SESSION_RESIDENT_GIB "$SESSION_RESIDENT_GIB"
@@ -73,7 +75,7 @@ index 95a83ff..7b533db 100755
    check_nonneg_finite_gib PF_WS_FLOOR_GIB "$PF_WS_FLOOR_GIB"
    check_nonneg_finite_gib GRAPH_FLOOR_GIB "$GRAPH_FLOOR_GIB"
    LC_ALL=C awk -v h="$FLOOR_HARD_GIB" -v f="$FLOOR_GIB" 'BEGIN { exit !(h > 0 && h <= f) }' \
-@@ -459,6 +478,7 @@ dsv41_engine_env() {
+@@ -456,6 +480,7 @@ dsv41_engine_env() {
      "TF_DSV41_SESSION_SLOTS=$SESSION_SLOTS"
      "TF_DSV41_SESSION_RAM_MIB=$SESSION_RAM_MIB"
      "TF_DSV41_SESSION_MARKS=$SESSION_MARKS"
@@ -81,7 +83,7 @@ index 95a83ff..7b533db 100755
      "TF_DSV41_PREFILL_PIECES=$PREFILL_PIECES"
      "TF_DSV41_PREFILL_DECODE_ROWS=$PREFILL_DECODE_ROWS"
      "TF_SSE_PACE=$SSE_PACE"
-@@ -519,14 +539,18 @@ dsv41_engine_env() {
+@@ -516,14 +541,18 @@ dsv41_engine_env() {
    [[ -z "${SERVE_DIP_GIB:-${TF_DSV41_SERVE_DIP_GIB:-}}" ]] || _out+=("TF_DSV41_SERVE_DIP_GIB=${SERVE_DIP_GIB:-$TF_DSV41_SERVE_DIP_GIB}")
    [[ -z "$PREFILL_OLDEST_PCT" ]] || _out+=("TF_DSV41_PREFILL_OLDEST_PCT=$PREFILL_OLDEST_PCT")
    [[ -z "$PREFILL_SHARE" ]] || _out+=("TF_DSV41_PREFILL_SHARE=$PREFILL_SHARE")
@@ -100,11 +102,109 @@ index 95a83ff..7b533db 100755
    fi
    [[ -z "$PF_WS_FLOOR_GIB" ]] || _out+=("TF_DSV41_PF_WS_FLOOR_GIB=$PF_WS_FLOOR_GIB")
    [[ -z "$GRAPH_FLOOR_GIB" ]] || _out+=("TF_DSV41_GRAPH_FLOOR_GIB=$GRAPH_FLOOR_GIB")
+@@ -596,12 +625,15 @@ dsv41_engine_env() {
+   [[ -z "${DSPARK_NARROW:-}" ]] || _out+=("TF_DSV41_DSPARK_NARROW=$DSPARK_NARROW")
+   [[ -z "$DRAFT_ALPHA" ]] || _out+=("TF_DSV41_DRAFT_ALPHA=$DRAFT_ALPHA")
+   [[ -z "$DRAFT_BETA" ]] || _out+=("TF_DSV41_DRAFT_BETA=$DRAFT_BETA")
++  [[ -z "$HEAD_SCREEN" ]] || _out+=("TF_DSV41_HEAD_SCREEN=$HEAD_SCREEN")
+   [[ -z "$DRAFT_TOPP" ]] || _out+=("TF_DSV41_DRAFT_TOPP=$DRAFT_TOPP")
+   [[ -z "$PF_DENSE_FP8" ]] || _out+=("TF_DSV41_PF_DENSE_FP8=$PF_DENSE_FP8")
+   [[ -z "$PF_MOE_FP8" ]] || _out+=("TF_DSV41_PF_MOE_FP8=$PF_MOE_FP8")
+   [[ "$PF_MOE_BF16_Y" != "1" ]] || _out+=("TF_DSV41_PF_MOE_BF16_Y=1")
+   [[ "$PF_ROUTER_TC" != "1" ]] || _out+=("TF_DSV41_PF_ROUTER_TC=1")
+   [[ -z "${ENGRAM_WKV_FP8:-${TF_DSV41_ENGRAM_WKV_FP8:-}}" ]] || _out+=("TF_DSV41_ENGRAM_WKV_FP8=${ENGRAM_WKV_FP8:-$TF_DSV41_ENGRAM_WKV_FP8}")
++  [[ -z "${GM_AHEAD:-${TF_DSV41_GM_AHEAD:-}}" ]] || _out+=("TF_DSV41_GM_AHEAD=${GM_AHEAD:-$TF_DSV41_GM_AHEAD}")
++  [[ -z "${ENGRAM_X8:-${TF_DSV41_ENGRAM_X8:-}}" ]] || _out+=("TF_DSV41_ENGRAM_X8=${ENGRAM_X8:-$TF_DSV41_ENGRAM_X8}")
+   [[ -z "${CUDA_FUSE_DEC:-${TF_DSV41_CUDA_FUSE_DEC:-}}" ]] || _out+=("TF_DSV41_CUDA_FUSE_DEC=${CUDA_FUSE_DEC:-$TF_DSV41_CUDA_FUSE_DEC}")
+   [[ -z "${DEPTH:-}" ]] || _out+=("TF_DSV41_DEPTH=$DEPTH")
+   [[ -z "${DRAFT_DEPTH:-}" ]] || _out+=("TF_DSV41_DRAFT_DEPTH=$DRAFT_DEPTH")
+@@ -655,6 +687,12 @@ dsv41_engine_env() {
+   if [[ "$ENGINE_MALLOC_TUNING" == 1 ]]; then
+     _out+=("MALLOC_ARENA_MAX=2" "MALLOC_MMAP_THRESHOLD_=131072" "MALLOC_TRIM_THRESHOLD_=131072")
+   fi
++  # engine switches without a recipe name of their own, and NCCL's, for both ranks: EXTRA_ENV="TF_NAME=value NCCL_NAME=value". Last, so it wins over the recipe's own value.
++  local _kv
++  for _kv in ${EXTRA_ENV:-}; do
++    [[ "$_kv" =~ ^(TF|NCCL)_[A-Z0-9_]+=.*$ ]] || die "EXTRA_ENV: '$_kv' is not TF_NAME=value or NCCL_NAME=value"
++    _out+=("$_kv")
++  done
+ }
+ 
+ # Compatibility stubs for stop.sh (formerly scripts/port.sh)
+@@ -676,6 +714,8 @@ engram_rev()      { local rev=$ENGRAM_REVISION; [[ -n "$rev" ]] || rev=$(cat "$(
+ 
+ check_prepared_knobs() {
+   [[ "$PREPARED_ONLY" =~ ^[01]$ ]] || die "PREPARED_ONLY must be 0 or 1, not $PREPARED_ONLY"
++  [[ "$STREAM_SEARCH" =~ ^[01]$ ]] || die "STREAM_SEARCH must be 0 or 1, not $STREAM_SEARCH"
++  [[ "$STREAM_SEARCH" != 1 || "$STREAM_RB" == 2 ]] || die "STREAM_SEARCH=1 requires STREAM_RB=2"
+   [[ -z "$PREPARED_KEY" || "$PREPARED_KEY" =~ ^[0-9a-fA-F]{64}$ ]] || \
+     die "PREPARED_KEY must be a 64-character hex digest, not $PREPARED_KEY"
+ }
+@@ -691,6 +731,7 @@ model_fingerprint() {
+ }
+ 
+ PREPARED_MARKER="$STATE_DIR/prepared"
++STREAM_SEARCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/tools/stream_search"
+ prepared_state() {
+   # A later substitution in the array would mask a failed checkpoint read.
+   local fingerprint
+@@ -710,6 +751,8 @@ prepared_state() {
+      "parallel=$PARALLEL"
+      "drafts=$DRAFTS"
+      "w=$(worker_host 1)")
++  # The kernel source is part of the assets: a new version has to be compared and swapped in again.
++  [[ "$STREAM_SEARCH" != 1 ]] || f+=("stream_search=$(sha256sum "$STREAM_SEARCH_DIR/stream_search.cu" 2>/dev/null | cut -c1-12)")
+   # Segment size changes AOT ring variants. Keep the stock marker byte-for-byte.
+   if [[ "$PF_4K" == 1 ]]; then
+     f+=("prefill_rows=4096")
+diff --git a/scripts/generate_assets.sh b/scripts/generate_assets.sh
+index 028083f..bb28b6c 100755
+--- a/scripts/generate_assets.sh
++++ b/scripts/generate_assets.sh
+@@ -3,6 +3,7 @@
+ #   - engram-token-map.bin (via tf-dsv41-token-map in $IMAGE)
+ #   - rope.bin             (via dsv41_rope_tables.py in $IMAGE, CONTEXT + 2048 rows)
+ #   - sigs.json & aot/     (Triton AOT cubins for sm_121, enumerated by tf-dsv41-assets aot-needs for both ranks)
++#   - STREAM_SEARCH=1:     the context search kernels in aot/ replaced by tools/stream_search (originals in triton-originals/)
+ set -euo pipefail
+ cd "$(dirname "$(readlink -f "$0")")/.."
+ source ./scripts/config.sh
+@@ -107,6 +108,18 @@ for r in 0 1; do
+       --out /assets/aot
+ done
+ 
++# 6. Context search of long prompts: our CUDA source instead of the Triton kernel, only if both give identical lists on this GPU
++stream_search() {
++  docker run --rm --network none --gpus all --user "$(id -u):$(id -g)" -e HOME=/tmp \
++    -v "$ASSETS_DIR:/assets" -v "$STREAM_SEARCH_DIR:/src:ro" --entrypoint python3 "$IMAGE" /src/swap.py "$1" /assets
++}
++if [[ "$STREAM_SEARCH" == 1 ]]; then
++  log "Comparing the faster context search with the Triton kernel on this GPU (STREAM_SEARCH=1)"
++  stream_search on || die "stream search verification or installation failed. Run prepare with STREAM_SEARCH=0 to restore Triton."
++elif [[ -e "$ASSETS_DIR/stream-search.json" ]]; then
++  stream_search off || die "could not put the Triton context search back"
++fi
++
+ [[ -s "$ASSETS_DIR/engram-token-map.bin" && -s "$ASSETS_DIR/rope.bin" && -s "$ASSETS_DIR/aot/aot.json" ]] || \
+   die "Asset generation incomplete in $ASSETS_DIR"
+ log "Assets ready in $ASSETS_DIR ($(du -sh "$ASSETS_DIR" | cut -f1))"
 diff --git a/scripts/local.sh.example b/scripts/local.sh.example
-index e2bf25c..b15ebe1 100755
+index 9f1a003..f12bd3b 100755
 --- a/scripts/local.sh.example
 +++ b/scripts/local.sh.example
-@@ -53,7 +53,10 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
+@@ -41,6 +41,11 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
+ # ARENA=pack                     # pack ~3,090 permanent boot GPU buffers into 1 contiguous mapping
+ # EX_STACKS=1                    # read routed+shared expert suh/svh stacks in place (~0.55 GiB GPU RAM saved/Spark)
+ # STREAM_LAZY=1                  # allocate 256 MiB 1M-ctx stream top-k scratch only during streaming prefills
++# STREAM_SEARCH=1                # faster context search for long prompts (0: the Triton kernel; needs prepare.sh)
++# ENGRAM_X8=1                    # exact 8-bit engram.wkv for windows of 2-16 rows (needs ENGRAM_WKV_FP8=0; ~157 MB/rank)
++# GM_AHEAD=1                     # prefill expert kernels prefetch their weights 4/8 stages ahead (same bits)
++# HEAD_SCREEN=4                  # 0-ULP certified 4-bit/5-bit Tensor Core shadow LM-head screen (0 off; 4 or 5; ~178 MB/rank for 4)
++# LOOP_GUARD_STOP=0              # with LOOP_GUARD=1: finish at the loop instead of forcing </think> and answering
+ 
+ # Optional prompt segment size in rows. Leave unset for the engine default.
+ # Use multiples of 16 from 32 to 2048 (4096 only with PF_4K=1).
+@@ -52,7 +57,10 @@ WORKER=user@192.0.2.2          # SSH target of the second Spark (key-based: ssh-
  # SESSIONS=1
  # SESSION_SLOTS=1
  # SESSION_DISK=1                 # 0: RAM-only sessions (leaves TF_DSV41_SESSION_DISK unset and skips /sessions mount; default 1 writes unencrypted token IDs under /sessions that persist across ./stop.sh)
@@ -433,20 +533,147 @@ index 7fd241f..1136758 100644
  
  if __name__ == "__main__":
      unittest.main()
+diff --git a/scripts/test_stream_search.py b/scripts/test_stream_search.py
+new file mode 100644
+index 0000000..123ba52
+--- /dev/null
++++ b/scripts/test_stream_search.py
+@@ -0,0 +1,116 @@
++"""tools/stream_search/swap.py without a GPU: which kernels it takes, and what it leaves behind in every case."""
++import importlib.util
++import json
++from pathlib import Path
++import shutil
++import tempfile
++import unittest
++
++ROOT = Path(__file__).resolve().parent.parent
++spec = importlib.util.spec_from_file_location("swap", ROOT / "tools" / "stream_search" / "swap.py")
++swap = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(swap)
++
++
++def kernel(key, one=False, **change):
++    params = [{"name": n, "type": t} for n, t in swap.PARAMS if not (one and n == "nsplit")]
++    consts = {**swap.CONSTS, **({"nsplit": {"int": 1}} if one else {})}
++    return {"hash": key, "name": swap.NAME, "fn": swap.NAME, "params": params, "consts": consts, **swap.SHAPE, **change}
++
++
++class StreamSearch(unittest.TestCase):
++    def setUp(self):
++        tmp = tempfile.TemporaryDirectory()
++        self.addCleanup(tmp.cleanup)
++        self.assets = Path(tmp.name)
++        self.cubins = self.assets / "aot" / "cubins"
++        self.cubins.mkdir(parents=True)
++        self.kernels = [kernel("many-a"), kernel("many-b"), kernel("one-a", one=True),
++                        kernel("rows-fixed", consts={**swap.CONSTS, "R": {"int": 1}}), kernel("other", name="_rms")]
++        (self.assets / "aot" / "aot.json").write_text(json.dumps({"kernels": self.kernels}))
++        self.fresh()
++        self.compared = []
++
++    def fresh(self):
++        for k in self.kernels:
++            (self.cubins / (k["hash"] + ".cubin")).write_text("triton " + k["hash"][:-2])
++
++    def files(self):
++        return {p.stem: p.read_text() for p in self.cubins.iterdir()}
++
++    def run_swap(self, mode, verdict=lambda name: True, source="new"):
++        def compile_cubins(folder):
++            out = {}
++            for name in ("many", "one"):
++                out[name] = str(Path(folder) / name)
++                Path(out[name]).write_text(source + " " + name)
++            return out
++
++        def compare(pairs):
++            self.compared.append({k[0]: Path(old).read_text() for k, (old, _) in pairs.items()})
++            return {k: verdict(k[0]) for k in pairs}
++        return swap.main(["swap.py", mode, str(self.assets)], compile_cubins, compare)
++
++    def test_only_the_two_known_shapes_are_replaced(self):
++        before = self.files()
++        self.assertEqual(self.run_swap("on"), 0)
++        after = self.files()
++        self.assertEqual({h for h in after if after[h] != before[h]}, {"many-a", "many-b", "one-a"})
++        self.assertEqual((after["many-a"], after["one-a"]), ("new many", "new one"))
++        for change in (dict(shared=8192), dict(num_warps=4), dict(pdl=True), dict(consts={**swap.CONSTS, "K": {"int": 256}}),
++                       dict(params=kernel("x")["params"][::-1])):
++            self.assertIsNone(swap.variant(kernel("x", **change)))
++
++    def test_off_restores_every_byte(self):
++        before = self.files()
++        self.run_swap("on")
++        self.assertEqual(self.run_swap("off"), 0)
++        self.assertEqual(self.files(), before)
++        self.assertFalse((self.assets / "stream-search.json").exists())
++
++    def test_a_single_different_list_keeps_triton(self):
++        before = self.files()
++        self.assertEqual(self.run_swap("on", lambda name: name == "one"), 0)
++        after = self.files()
++        self.assertEqual({h for h in after if after[h] != before[h]}, {"one-a"})
++
++    def test_a_second_run_does_nothing_and_a_new_source_compares_with_triton_again(self):
++        self.run_swap("on")
++        self.run_swap("on")
++        self.assertEqual(len(self.compared), 1)
++        state = self.assets / "stream-search.json"
++        state.write_text(json.dumps({**json.loads(state.read_text()), "source": "an older version"}))
++        self.run_swap("on", source="newer")
++        self.assertEqual(self.compared[1], {"many": "triton many", "one": "triton one"})
++        self.assertEqual(self.files()["many-a"], "newer many")
++        state.write_text(json.dumps({**json.loads(state.read_text()), "source": "an older version"}))
++        self.run_swap("on", lambda name: False)
++        self.assertEqual(self.files()["many-a"], "triton many")
++
++    def test_kernels_compiled_again_by_triton_are_new_originals(self):
++        self.run_swap("on")
++        self.fresh()
++        self.run_swap("on")
++        self.assertEqual(len(self.compared), 2)
++        self.run_swap("off")
++        self.assertEqual(self.files()["many-a"], "triton many")
++
++    def test_check_changes_nothing(self):
++        before = self.files()
++        self.assertEqual(self.run_swap("check"), 0)
++        self.assertEqual(self.run_swap("check", lambda name: False), 1)
++        self.assertEqual(self.files(), before)
++
++    def test_a_failed_compile_leaves_the_triton_kernels(self):
++        before = self.files()
++
++        def broken(folder):
++            raise RuntimeError("nvcc")
++        with self.assertRaises(RuntimeError):
++            swap.main(["swap.py", "on", str(self.assets)], broken, None)
++        self.assertEqual(self.files(), before)
++        shutil.rmtree(self.assets / "aot")
++
++
++if __name__ == "__main__":
++    unittest.main()
 diff --git a/start.sh b/start.sh
-index 7fb1b5c..6439a45 100755
+index 7fb1b5c..559f03d 100755
 --- a/start.sh
 +++ b/start.sh
-@@ -23,6 +23,8 @@ esac
+@@ -22,7 +22,13 @@ esac
+ 
  DRY=0; [[ "${DRY_RUN:-0}" == 1 ]] && DRY=1
  [[ "$VISION" =~ ^[01]$ ]] || die "VISION must be 0 or 1"
++[[ -z "${HEAD_SCREEN:-}" || "$HEAD_SCREEN" =~ ^(0|4|5)$ ]] || die "HEAD_SCREEN must be 0, 4, or 5, not $HEAD_SCREEN"
++[[ "$LOOP_GUARD" =~ ^[01]$ ]] || die "LOOP_GUARD must be 0 or 1, not $LOOP_GUARD"
++[[ "$LOOP_GUARD_STOP" =~ ^[01]$ ]] || die "LOOP_GUARD_STOP must be 0 or 1, not $LOOP_GUARD_STOP"
++[[ "$LOOP_GUARD_STOP" != 1 || "$LOOP_GUARD" == 1 ]] || die "LOOP_GUARD_STOP=1 requires LOOP_GUARD=1"
  [[ "$SESSION_DISK" =~ ^[01]$ ]] || die "SESSION_DISK must be 0 or 1, not $SESSION_DISK"
 +[[ -z "$SESSION_DISK_FLOOR_GIB" || "$SESSION_DISK_FLOOR_GIB" =~ ^[0-9]+([.][0-9]+)?$ ]] || die "SESSION_DISK_FLOOR_GIB must be a number of GiB, 0 or more, not $SESSION_DISK_FLOOR_GIB"
 +[[ -z "$PREFILL_OWE_ALONE" || "$PREFILL_OWE_ALONE" =~ ^[01]$ ]] || die "PREFILL_OWE_ALONE must be 0 or 1, not $PREFILL_OWE_ALONE"
  [[ "$ENGINE_MALLOC_TUNING" =~ ^[01]$ ]] || die "ENGINE_MALLOC_TUNING must be 0 or 1"
  [[ "$ENGINE_NCCL_TRIM" =~ ^[01]$ ]] || die "ENGINE_NCCL_TRIM must be 0 or 1"
  [[ "$VISION_CONTAINER" != "$CONTAINER_NAME" ]] || die "VISION_CONTAINER must differ from CONTAINER_NAME"
-@@ -131,6 +133,8 @@ vision_preflight() {
+@@ -131,6 +137,8 @@ vision_preflight() {
      die "VISION_EMBED_CACHE_MIB must be an integer from 0 to 4096, not $VISION_EMBED_CACHE_MIB"
    [[ "$VISION_IDLE_UNLOAD_S" =~ ^(0|[1-9][0-9]{0,5})$ ]] || \
      die "VISION_IDLE_UNLOAD_S must be an integer from 0 to 999999, not $VISION_IDLE_UNLOAD_S"
@@ -455,7 +682,7 @@ index 7fb1b5c..6439a45 100755
    [[ "$VISION_CONTAINER" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die "invalid VISION_CONTAINER"
    for v in VISION_PORT VISION_WAIT VISION_MAX_IMAGES VISION_MAX_ROWS; do
      [[ "${!v}" =~ ^[1-9][0-9]{0,8}$ ]] || die "$v must be a positive integer"
-@@ -318,8 +322,12 @@ done
+@@ -318,8 +326,12 @@ done
  (( ${#PARALLEL} <= 2 && PARALLEL <= 16 )) || die "PARALLEL is 1 to 16, not $PARALLEL"
  [[ -z "$PREFILL_OLDEST_PCT" || "$PREFILL_OLDEST_PCT" =~ ^(0|[1-9][0-9]?|100)$ ]] || die "PREFILL_OLDEST_PCT must be a whole percentage from 0 to 100"
  [[ -z "$PREFILL_SHARE" || "$PREFILL_SHARE" =~ ^(0\.[0-9]*[1-9][0-9]*|1(\.0+)?)$ ]] || die "PREFILL_SHARE must be a decimal above 0 and at most 1 (for example 0.65), not $PREFILL_SHARE"
@@ -468,7 +695,15 @@ index 7fb1b5c..6439a45 100755
  check_prepared_knobs
  for v in THINKING_BUDGET_LOW THINKING_BUDGET_MEDIUM; do
    [[ "${!v}" =~ ^(0|[1-9][0-9]{0,9})$ ]] && (( ${!v} <= 4294967295 )) || die "$v must be an integer from 0 to 4294967295, not ${!v}"
-@@ -454,6 +462,7 @@ if (( ! DRY )); then
+@@ -351,6 +363,7 @@ SERVE=(tensorfold-dsv41 serve /model --host "$HOST" --port "$PORT" --name "$SERV
+ [[ "${THINKING_BUDGET_LOW:-0}" == 0 ]] || SERVE+=(--thinking-budget-low "$THINKING_BUDGET_LOW")
+ [[ "${THINKING_BUDGET_MEDIUM:-0}" == 0 ]] || SERVE+=(--thinking-budget-medium "$THINKING_BUDGET_MEDIUM")
+ [[ "$LOOP_GUARD" != 1 ]] || SERVE+=(--loop-guard)
++[[ "$LOOP_GUARD_STOP" != 1 ]] || SERVE+=(--loop-guard-stop)
+ [[ -z "$TEMPERATURE" ]] || SERVE+=(--temperature "$TEMPERATURE")
+ [[ -z "$TOP_P" ]] || SERVE+=(--top-p "$TOP_P")
+ [[ -z "$TOP_K" ]] || SERVE+=(--top-k "$TOP_K")
+@@ -454,6 +467,7 @@ if (( ! DRY )); then
        die "only $g GiB memory available on $(worker_host 1), $MIN_AVAIL_GIB GiB needed (MIN_AVAIL_GIB=0 skips this check)"
      fi
    fi
@@ -476,7 +711,7 @@ index 7fb1b5c..6439a45 100755
    memguard_start
  fi
  vision_resolve_auto
-@@ -808,6 +817,17 @@ if (( ATTIC_ACTIVE[0] == 1 )); then
+@@ -808,6 +822,17 @@ if (( ATTIC_ACTIVE[0] == 1 )); then
      "TF_CUDA_CARVEOUT_MIB=${ATTIC_MIB[0]}"
    )
  fi
@@ -494,3 +729,522 @@ index 7fb1b5c..6439a45 100755
  for x in "${ENGINE_ENV[@]}" "${ATTIC_ENV_R0[@]}" "TF_TP_RANK=0" "TF_TP_ROCE_HCA=${NODE_HCAS[0]}"; do here+=(-e "$x"); done
  rank_nccl_args 0
  here+=("${NCCL_ARGS[@]}" "$IMAGE" "${SERVE[@]}")
+diff --git a/tools/stream_search/stream_search.cu b/tools/stream_search/stream_search.cu
+new file mode 100644
+index 0000000..948a887
+--- /dev/null
++++ b/tools/stream_search/stream_search.cu
+@@ -0,0 +1,247 @@
++// Context search of a prompt segment: the best 512 of every 16,384 keys for each row. A drop-in for the Triton kernel
++// `_stream_rb2` (dsv41_triton/stream_rb.py): same entry name, arguments, launch grid and shared memory.
++// Every list holds the same keys and scores; their order inside a list can differ (the merge after it selects by value).
++//
++// Why it is faster: a `_stream_rb2` program reads and unpacks a block of 64 keys for two rows and then offers the scores to one row
++// after the other, with block-wide barriers in between. Here eight rows share one unpacked block, a warp owns a row (its scores, its
++// threshold and its candidate list need no barrier), and the next block is loaded while the current one is scored.
++//
++// The engine launches ceil(rows / 2) x splits programs of 256 threads. A program here takes 8 rows, so three of four return at once.
++#include <cuda_bf16.h>
++#include <cuda_fp16.h>
++#include <cuda_runtime.h>
++#include <cstdint>
++
++namespace {
++
++constexpr int H = 32, D = 128, BP = 64, KB = D + 4, SPLIT = 16384, K = 512, CAP = 1024, PSH = 7, RATIO = 2;
++constexpr int RB = 8, NB = 2;                                    // rows a program; key blocks of 8 an unrolled step
++constexpr int64_t NONE = INT64_MIN;
++
++struct Args {
++    const uint16_t* q;       // [R, H, D] bf16
++    const float* w;          // [R, ws] fp32
++    long long ws;
++    const uint8_t* ik;       // key rows: D e4m3 bytes, fp32 scale
++    const int* pos;          // [1] the first row's position
++    const int* pt;           // page table: 2^PSH keys a page
++    int64_t* buf;            // [R, ns, CAP]: the first K are the split's best (score order bits << 32 | ~position), NONE-padded
++    int R, ns;
++};
++
++__device__ __forceinline__ void mma(float (&c)[4], const uint32_t (&a)[4], uint32_t b0, uint32_t b1) {
++    asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};\n"
++                 : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
++                 : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
++}
++// step s takes the k pairs klo(s, t), khi(s, t): the order of the Triton dot, which decides the last bit of a sum
++__device__ __forceinline__ constexpr int klo(int s, int t) { return 32 * (s >> 1) + 4 * t + 2 * (s & 1); }
++__device__ __forceinline__ constexpr int khi(int s, int t) { return klo(s, t) + 16; }
++
++__device__ __forceinline__ int64_t key_of(float s, int pos) {
++    int b = __float_as_int(s);
++    if (s == 0.f) b = 0;
++    if (s != s) b = 0x7fc00000;
++    if (b < 0) b ^= 0x7fffffff;
++    return static_cast<int64_t>((static_cast<uint64_t>(static_cast<uint32_t>(b)) << 32) | static_cast<uint32_t>(pos ^ 0x7fffffff));
++}
++__device__ __forceinline__ int sum32(int v) {
++    int o;
++    asm("redux.sync.add.s32 %0, %1, 0xffffffff;" : "=r"(o) : "r"(v));
++    return o;
++}
++
++// the best K of n (> K, <= CAP) entries of `l` moved to its front; returns the K-th (the row's new threshold). One warp.
++__device__ __noinline__ int64_t keep_best(int64_t* l, int n, int lane) {
++    constexpr int M = CAP / 32;
++    int64_t e[M];
++#pragma unroll
++    for (int i = 0; i < M; ++i) e[i] = i * 32 + lane < n ? __ldcg(reinterpret_cast<const long long*>(l) + i * 32 + lane) : NONE;
++    int64_t lo = NONE, hi = INT64_MAX;                           // count(> lo) >= K > count(> hi): the K-th is in (lo, hi]
++    unsigned rng = 0x9e3779b9u;
++    int64_t kth;
++    for (;;) {
++        // a pivot from the open range: the first lane (from a turning start) that has one gives its middle candidate
++        int64_t mine = NONE;
++        int have = 0;
++#pragma unroll
++        for (int i = 0; i < M; ++i) if (e[i] > lo && e[i] < hi) { mine = have == 0 || ((rng >> (i & 31)) & 1) ? e[i] : mine; have = 1; }
++        const unsigned m = __ballot_sync(0xffffffffu, have);
++        if (!m) { kth = hi; break; }
++        const int rot = rng & 31;
++        const unsigned mr = (m >> rot) | (rot ? m << (32 - rot) : 0);
++        const int src = (__ffs(mr) - 1 + rot) & 31;
++        rng = rng * 1664525u + 1013904223u;
++        const uint32_t ph = __shfl_sync(0xffffffffu, static_cast<uint32_t>(static_cast<uint64_t>(mine) >> 32), src);
++        const uint32_t pl = __shfl_sync(0xffffffffu, static_cast<uint32_t>(mine), src);
++        const int64_t p = static_cast<int64_t>((static_cast<uint64_t>(ph) << 32) | pl);
++        int c = 0;
++#pragma unroll
++        for (int i = 0; i < M; ++i) c += e[i] >= p;
++        c = sum32(c);
++        if (c == K) { kth = p; break; }
++        if (c > K) lo = p; else hi = p;                          // p is not among the best K's end / is one of the best K
++    }
++    int at = 0;
++#pragma unroll
++    for (int i = 0; i < M; ++i) {
++        const unsigned m = __ballot_sync(0xffffffffu, e[i] >= kth);
++        if ((m >> lane) & 1) l[at + __popc(m & ((1u << lane) - 1))] = e[i];
++        at += __popc(m);
++    }
++    __syncwarp();
++    return kth;
++}
++
++__device__ __forceinline__ void search(const Args& a) {
++    __shared__ __align__(16) uint32_t tile[BP * (D / 2)];
++    const int tid = threadIdx.x, lane = tid & 31, g = lane >> 2, t = lane & 3, r = blockIdx.x * RB + (tid >> 5);
++    const bool live = r < a.R;
++    const int row = live ? r : 0, first = blockIdx.y * SPLIT;
++    const int p0 = __ldg(a.pos);
++    const int lim = live ? min((p0 + r + 1) / RATIO, first + SPLIT) : 0;                                       // this row's keys end
++    const int top = min((p0 + min(static_cast<int>(blockIdx.x) * RB + RB, a.R)) / RATIO, first + SPLIT);        // the block's keys end
++    uint32_t qa[8][2][4];                                        // [k step][heads 0-15 / 16-31]: the A fragments
++    {
++        const uint16_t* Q = a.q + static_cast<size_t>(row) * H * D;
++#pragma unroll
++        for (int s = 0; s < 8; ++s)
++#pragma unroll
++            for (int i = 0; i < 2; ++i) {
++                qa[s][i][0] = *reinterpret_cast<const uint32_t*>(Q + (i * 16 + g) * D + klo(s, t));
++                qa[s][i][1] = *reinterpret_cast<const uint32_t*>(Q + (i * 16 + g + 8) * D + klo(s, t));
++                qa[s][i][2] = *reinterpret_cast<const uint32_t*>(Q + (i * 16 + g) * D + khi(s, t));
++                qa[s][i][3] = *reinterpret_cast<const uint32_t*>(Q + (i * 16 + g + 8) * D + khi(s, t));
++            }
++    }
++    float wv[4];
++#pragma unroll
++    for (int i = 0; i < 4; ++i) wv[i] = __fmul_rn(a.w[static_cast<size_t>(row) * a.ws + g + 8 * i], 0.17677669227123260498f);
++    int64_t* list = a.buf + (static_cast<size_t>(row) * a.ns + blockIdx.y) * CAP;
++    int n = 0;
++    int64_t thr = NONE;
++    constexpr int U = BP / RB;                                   // 4-byte key words a thread and tile
++    uint32_t raw[U];
++    float scl[U];
++    auto fetch = [&](int base) {                                 // the tile's words and scales, in flight
++        if (base >= top) return;
++        const int page = __ldg(a.pt + (base >> PSH));
++        const uint8_t* rows = a.ik + (static_cast<size_t>(page) * (1 << PSH) + (base & ((1 << PSH) - 1))) * KB;
++#pragma unroll
++        for (int u = 0; u < U; ++u) {
++            const int x = tid + u * RB * 32, key = x >> 5, d = x & 31;
++            const bool ok = base + key < top;
++            const uint8_t* k = rows + (ok ? static_cast<size_t>(key) * KB : 0);
++            raw[u] = *reinterpret_cast<const uint32_t*>(k + d * 4);
++            scl[u] = ok ? *reinterpret_cast<const float*>(k + D) : 0.f;
++        }
++    };
++    fetch(first);
++    for (int base = first; base < top; base += BP) {
++        __syncthreads();                                         // the last tile is read
++#pragma unroll
++        for (int u = 0; u < U; ++u) {                            // 4 bytes -> 4 bf16
++            const int x = tid + u * RB * 32, key = x >> 5, d = x & 31;
++            uint32_t h0, h1;
++            asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(h0) : "h"(static_cast<unsigned short>(raw[u])));
++            asm("cvt.rn.f16x2.e4m3x2 %0, %1;" : "=r"(h1) : "h"(static_cast<unsigned short>(raw[u] >> 16)));
++            const __half2 f0 = *reinterpret_cast<const __half2*>(&h0), f1 = *reinterpret_cast<const __half2*>(&h1);
++            const __nv_bfloat162 b0 = __floats2bfloat162_rn(__fmul_rn(__low2float(f0), scl[u]), __fmul_rn(__high2float(f0), scl[u]));
++            const __nv_bfloat162 b1 = __floats2bfloat162_rn(__fmul_rn(__low2float(f1), scl[u]), __fmul_rn(__high2float(f1), scl[u]));
++            const int sw = (key & 7) << 2;                       // conflict-free: the readers of a row are 4 words apart
++            *reinterpret_cast<uint2*>(tile + key * 64 + ((2 * d) ^ sw)) =
++                make_uint2(*reinterpret_cast<const uint32_t*>(&b0), *reinterpret_cast<const uint32_t*>(&b1));
++        }
++        fetch(base + BP);
++        __syncthreads();
++        if (!live || base >= lim) continue;
++        float ps[BP / 8][2][2];                                  // [key block][column of the lane][16 heads]
++#pragma unroll
++        for (int jb = 0; jb < BP / 8; jb += NB) {
++            float c[NB][2][4] = {};
++#pragma unroll
++            for (int s = 0; s < 8; ++s)
++#pragma unroll
++                for (int j = 0; j < NB; ++j) {
++                    const int key = 8 * (jb + j) + g, sw = (key & 7) << 2;
++                    const uint32_t* T = tile + key * 64;
++                    const uint32_t b0 = T[(klo(s, t) >> 1) ^ sw], b1 = T[(khi(s, t) >> 1) ^ sw];
++                    mma(c[j][0], qa[s][0], b0, b1);
++                    mma(c[j][1], qa[s][1], b0, b1);
++                }
++            constexpr float S = 0.08838834613561630249f;
++#pragma unroll
++            for (int j = 0; j < NB; ++j)
++#pragma unroll
++                for (int e = 0; e < 2; ++e)
++#pragma unroll
++                    for (int i = 0; i < 2; ++i) {
++                        const float lo = fmaxf(0.f, __fmul_rn(c[j][i][e], S)), hi = fmaxf(0.f, __fmul_rn(c[j][i][e + 2], S));
++                        ps[jb + j][e][i] = __fmaf_rn(wv[2 * i], lo, __fmul_rn(wv[2 * i + 1], hi));
++                    }
++        }
++        // the sums over the 8 lanes of a column, ((g, g ^ 4), g ^ 2), g ^ 1: every step halves the key blocks a lane keeps,
++        // the lane group g ends with block g's
++        float sc2[2];
++#pragma unroll
++        for (int e = 0; e < 2; ++e) {
++            float tot[2];
++#pragma unroll
++            for (int i = 0; i < 2; ++i) {
++                float v4[4], v2[2];
++#pragma unroll
++                for (int j = 0; j < 4; ++j) {
++                    const float keep = (g & 4) ? ps[j + 4][e][i] : ps[j][e][i], give = (g & 4) ? ps[j][e][i] : ps[j + 4][e][i];
++                    v4[j] = __fadd_rn(keep, __shfl_xor_sync(0xffffffffu, give, 16));
++                }
++#pragma unroll
++                for (int j = 0; j < 2; ++j) {
++                    const float keep = (g & 2) ? v4[j + 2] : v4[j], give = (g & 2) ? v4[j] : v4[j + 2];
++                    v2[j] = __fadd_rn(keep, __shfl_xor_sync(0xffffffffu, give, 8));
++                }
++                tot[i] = __fadd_rn((g & 1) ? v2[1] : v2[0], __shfl_xor_sync(0xffffffffu, (g & 1) ? v2[0] : v2[1], 4));
++            }
++            sc2[e] = __fadd_rn(tot[0], tot[1]);
++        }
++        const float s0 = sc2[0], s1 = sc2[1];
++        const int k0 = base + 8 * g + 2 * t;
++        const int64_t e0 = key_of(s0, k0), e1 = key_of(s1, k0 + 1);
++        const unsigned m0 = __ballot_sync(0xffffffffu, k0 < lim && e0 > thr), m1 = __ballot_sync(0xffffffffu, k0 + 1 < lim && e1 > thr);
++        if (m0 | m1) {
++            const unsigned below = (1u << lane) - 1;
++            const int c0 = __popc(m0);
++            if ((m0 >> lane) & 1) list[n + __popc(m0 & below)] = e0;
++            if ((m1 >> lane) & 1) list[n + c0 + __popc(m1 & below)] = e1;
++            n += c0 + __popc(m1);
++            if (n > CAP - BP) {
++                __syncwarp();
++                __threadfence();
++                thr = keep_best(list, n, lane);
++                __threadfence();
++                n = K;
++            }
++        }
++    }
++    if (!live) return;
++    if (n > K) {
++        __syncwarp();
++        __threadfence();
++        keep_best(list, n, lane);
++    } else {
++        for (int i = n + lane; i < K; i += 32) list[i] = NONE;
++    }
++}
++
++}  // namespace
++
++#ifdef ONE_SPLIT  // the variant Triton compiled with nsplit = 1 has no nsplit argument
++extern "C" __global__ void __launch_bounds__(256) _stream_rb2(const uint16_t* q, const float* w, int ws, const uint8_t* ik,
++                                                              const int* pos, int R, int64_t* buf, const int* pt) {
++    constexpr int ns = 1;
++#else
++extern "C" __global__ void __launch_bounds__(256) _stream_rb2(const uint16_t* q, const float* w, int ws, const uint8_t* ik,
++                                                              const int* pos, int R, int64_t* buf, int ns, const int* pt) {
++#endif
++    if (static_cast<int>(blockIdx.x) * RB >= R) return;
++    search(Args{q, w, ws, ik, pos, pt, buf, R, ns});
++}
+diff --git a/tools/stream_search/swap.py b/tools/stream_search/swap.py
+new file mode 100644
+index 0000000..ba2d11f
+--- /dev/null
++++ b/tools/stream_search/swap.py
+@@ -0,0 +1,260 @@
++#!/usr/bin/env python3
++"""Serve the context search of long prompts with stream_search.cu instead of the compiled Triton `_stream_rb2`.
++
++    swap.py on ASSETS_DIR      compile, compare with the Triton kernel on this GPU, swap only if every list is identical
++    swap.py off ASSETS_DIR     put the Triton kernels back
++    swap.py check ASSETS_DIR   compare and time only, change nothing
++
++Runs inside the engine image (nvcc, libcuda); stdlib only. scripts/generate_assets.sh calls it with STREAM_SEARCH=1 / 0.
++Only matching shapes in aot/aot.json are eligible. All comparisons must pass before the first replacement.
++A failed installation can be rolled back with off. The originals are kept in ASSETS_DIR/triton-originals."""
++import ctypes, hashlib, json, os, subprocess, sys, tempfile, time
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++SOURCE = os.path.join(HERE, "stream_search.cu")
++NAME = "_stream_rb2"
++SHAPE = {"num_warps": 8, "num_ctas": 1, "shared": 24576, "global_scratch": 0, "profile_scratch": 0, "pdl": False}
++CONSTS = {"RATIO": {"int": 2}, "H": {"int": 32}, "D": {"int": 128}, "BP": {"int": 64}, "WS": {"f32": 1043662067},
++          "SCALE": {"f32": 1035273459}, "SPLIT": {"int": 16384}, "K": {"int": 512}, "CAP": {"int": 1024}, "PSH": {"int": 7},
++          "KFP8": {"int": 1}}
++PARAMS = [("QI", "*bf16"), ("W", "*fp32"), ("w_stride", "i32"), ("IK", "*u8"), ("POS", "*i32"), ("R", "i32"), ("BUF", "*i64"),
++          ("nsplit", "i32"), ("PT", "*i32")]
++H, D, K, CAP, SPLIT, KEY = 32, 128, 512, 1024, 16384, 132
++
++
++def variant(kernel):
++    """"many" (nsplit is an argument), "one" (compiled with nsplit = 1), or None: not a kernel this source replaces."""
++    if kernel.get("name") != NAME or any(kernel.get(k) != v for k, v in SHAPE.items()):
++        return None
++    params = [(p["name"], p["type"]) for p in kernel["params"]]
++    if params == PARAMS and kernel["consts"] == CONSTS:
++        return "many"
++    if params == [p for p in PARAMS if p[0] != "nsplit"] and kernel["consts"] == {**CONSTS, "nsplit": {"int": 1}}:
++        return "one"
++    return None
++
++
++def targets(assets):
++    with open(os.path.join(assets, "aot", "aot.json")) as f:
++        kernels = json.load(f)["kernels"]
++    return [(k["hash"], v) for k in kernels for v in [variant(k)] if v]
++
++
++def sha(path):
++    with open(path, "rb") as f:
++        return hashlib.sha256(f.read()).hexdigest()
++
++
++def put(data, path):
++    with open(path + ".new", "wb") as f:
++        f.write(data)
++    os.replace(path + ".new", path)
++
++
++def read(path):
++    with open(path, "rb") as f:
++        return f.read()
++
++
++def compile_cubins(folder):
++    out = {}
++    for name, flags in (("many", []), ("one", ["-DONE_SPLIT"])):
++        out[name] = os.path.join(folder, name + ".cubin")
++        subprocess.run(["nvcc", "-O3", "-std=c++17", "-arch=sm_121", "-cubin", *flags, "-o", out[name], SOURCE], check=True)
++    return out
++
++
++class Gpu:
++    """The few libcuda calls the comparison needs."""
++
++    def __init__(self):
++        self.cu = ctypes.CDLL("libcuda.so.1")
++        self.call("cuInit", 0)
++        dev, self.ctx, self.stream = ctypes.c_int(), ctypes.c_void_p(), ctypes.c_void_p()
++        self.call("cuDeviceGet", ctypes.byref(dev), 0)
++        self.call("cuDevicePrimaryCtxRetain", ctypes.byref(self.ctx), dev)
++        self.call("cuCtxSetCurrent", self.ctx)
++        self.call("cuStreamCreate", ctypes.byref(self.stream), 0)
++
++    def call(self, name, *args):
++        rc = getattr(self.cu, name)(*args)
++        if rc:
++            raise RuntimeError("%s failed: CUDA error %d" % (name, rc))
++
++    def alloc(self, size, data=None):
++        ptr = ctypes.c_uint64()
++        self.call("cuMemAlloc_v2", ctypes.byref(ptr), ctypes.c_size_t(size))
++        if data is not None:
++            self.call("cuMemcpyHtoD_v2", ptr, bytes(data), ctypes.c_size_t(size))
++        return ptr
++
++    def free(self, ptr):
++        self.call("cuMemFree_v2", ptr)
++
++    def fetch(self, ptr, size):
++        host = ctypes.create_string_buffer(size)
++        self.call("cuMemcpyDtoH_v2", host, ptr, ctypes.c_size_t(size))
++        return host.raw
++
++    def kernel(self, path):
++        mod, fn = ctypes.c_void_p(), ctypes.c_void_p()
++        self.call("cuModuleLoad", ctypes.byref(mod), path.encode())
++        self.call("cuModuleGetFunction", ctypes.byref(fn), mod, NAME.encode())
++        return fn
++
++    def run(self, fn, grid, fields):
++        """Launch as the engine does (256 threads, 24,576 bytes of shared memory); milliseconds, best of 3."""
++        class P(ctypes.Structure):
++            _fields_ = [("f%d" % i, t) for i, (t, _) in enumerate(fields)]
++        p = P(*[v for _, v in fields])
++        size = ctypes.c_size_t(ctypes.sizeof(p))
++        extra = (ctypes.c_void_p * 5)(1, ctypes.addressof(p), 2, ctypes.addressof(size), 0)
++        best = 1e9
++        for _ in range(3):
++            self.call("cuStreamSynchronize", self.stream)
++            t = time.perf_counter()
++            self.call("cuLaunchKernel", fn, grid[0], grid[1], 1, 256, 1, 1, SHAPE["shared"], self.stream, None, extra)
++            self.call("cuStreamSynchronize", self.stream)
++            best = min(best, time.perf_counter() - t)
++        return best * 1e3
++
++
++# rows, first position: segments of a long prompt, odd sizes, a last short piece, lists with fewer than 512 keys
++CASES = {"many": [(2048, 176000), (2047, 60001), (300, 200000), (17, 90000), (2048, 32768)],
++         "one": [(2048, 30720), (2048, 4096), (1000, 0), (33, 1023)]}
++KEYS = 131072  # stored keys: every second position
++FLOAT_HI = bytes((b & 0x80) | 0x3C | (b & 3) for b in range(256))      # random bytes -> +-[2^-7, 2)
++NOT_NAN = bytes(b ^ 1 if b & 127 == 127 else b for b in range(256))    # e4m3 has one NaN a sign
++
++
++def key_rows(kind):
++    import array
++    keys = bytearray(os.urandom(KEYS * KEY).translate(NOT_NAN))
++    page = [i * 577 % (KEYS // 128) for i in range(KEYS // 128)]
++    scale = array.array("f", bytes(4 * KEYS))
++    rnd = os.urandom(KEYS)
++    for i in range(KEYS):                                              # i: the key's place in the text
++        at = page[i >> 7] * 128 + (i & 127)
++        scale[at] = {"even": 0.0625, "uneven": 0.01 + rnd[i] / 2048, "rising": 0.01 + 0.05 * i / KEYS, "equal": 0.0625}[kind]
++    raw = scale.tobytes()
++    for b in range(4):
++        keys[D + b::KEY] = raw[b::4]
++    if kind == "equal":                                                # masses of equal scores: only the position decides
++        for i in range(0, KEYS * KEY, 64 * KEY):
++            keys[i:i + 64 * KEY] = keys[:KEY] * 64
++    return bytes(keys), array.array("i", page).tobytes()
++
++
++def same_lists(gpu, name, old, new):
++    """True if both kernels give the same 512 keys with the same scores for every row and split of every case."""
++    import array
++    rows = max(r for r, _ in CASES[name])
++    q = bytearray(os.urandom(rows * H * D * 2))
++    q[1::2] = bytes(q[1::2]).translate(FLOAT_HI)
++    w = bytearray(os.urandom(rows * H * 4))
++    w[3::4] = bytes(w[3::4]).translate(FLOAT_HI)
++    dq, dw = gpu.alloc(len(q), q), gpu.alloc(len(w), w)
++    total = bad = 0
++    spent = [0.0, 0.0]
++    for kind in ("even", "uneven", "rising", "equal"):
++        keys, table = key_rows(kind)
++        dk, dt = gpu.alloc(len(keys), keys), gpu.alloc(len(table), table)
++        for r, start in CASES[name]:
++            ns = ((start + r) // 2 + SPLIT - 1) // SPLIT
++            dp, size = gpu.alloc(4, start.to_bytes(4, "little")), r * ns * CAP * 8
++            lists = []
++            for i, fn in enumerate((old, new)):
++                buf = gpu.alloc(size)
++                gpu.call("cuMemsetD8_v2", buf, ctypes.c_ubyte(0xA5), ctypes.c_size_t(size))
++                u64, i32 = ctypes.c_uint64, ctypes.c_int
++                f = [(u64, dq.value), (u64, dw.value), (i32, H), (u64, dk.value), (u64, dp.value), (i32, r), (u64, buf.value)]
++                f += [(i32, ns)] if name == "many" else []
++                spent[i] += gpu.run(fn, ((r + 1) // 2, ns), f + [(u64, dt.value)])
++                lists.append(array.array("q", gpu.fetch(buf, size)))
++                gpu.free(buf)
++            for at in range(0, r * ns * CAP, CAP):                     # the order inside a list is not part of the contract
++                total += 1
++                bad += sorted(lists[0][at:at + K]) != sorted(lists[1][at:at + K])
++            gpu.free(dp)
++        gpu.free(dk)
++        gpu.free(dt)
++    gpu.free(dq)
++    gpu.free(dw)
++    print("stream search (%s split%s): %d of %d lists differ, Triton %.1f ms, this one %.1f ms (%.2fx)"
++          % (name, "s" if name == "many" else "", bad, total, spent[0], spent[1], spent[0] / spent[1]))
++    return total > 0 and bad == 0
++
++
++def compare(pairs):
++    gpu = Gpu()
++    return {key: same_lists(gpu, key[0], gpu.kernel(old), gpu.kernel(new)) for key, (old, new) in pairs.items()}
++
++
++def main(argv, compile_cubins=compile_cubins, compare=compare):
++    if len(argv) != 3 or argv[1] not in ("on", "off", "check"):
++        print(__doc__, file=sys.stderr)
++        return 2
++    mode, assets = argv[1:]
++    cubins, kept = os.path.join(assets, "aot", "cubins"), os.path.join(assets, "triton-originals")
++    path = lambda h: os.path.join(cubins, h + ".cubin")
++    keep = lambda h: os.path.join(kept, h + ".cubin")
++    state_file = os.path.join(assets, "stream-search.json")
++    state = json.loads(read(state_file)) if os.path.exists(state_file) else {"source": "", "files": {}}
++
++    def ours(h):
++        installed = state["files"].get(h) == sha(path(h))
++        if installed and not os.path.isfile(keep(h)):
++            raise RuntimeError("Missing Triton backup for " + h)
++        if installed and h in state.get("originals", {}) and sha(keep(h)) != state["originals"][h]:
++            raise RuntimeError("Invalid Triton backup for " + h)
++        return installed
++
++    found = targets(assets) if mode != "off" else []
++    for h in set(state["files"]).union(h for h, _ in found):
++        if h in ("", ".", "..") or os.path.basename(h) != h:
++            raise ValueError("Invalid AOT cubin identifier")
++    # AOT re-enumeration may have dropped old entries. Restore only tracked
++    # files still matching our digest. Never overwrite newly compiled Triton.
++    back = [h for h in state["files"] if os.path.isfile(path(h)) and ours(h)]
++    if mode == "off":
++        for h in back:
++            put(read(keep(h)), path(h))
++        if os.path.exists(state_file):
++            os.remove(state_file)
++        print("stream search: Triton kernels in use (%d put back)" % len(back))
++        return 0
++    if mode == "on" and found and state["source"] == sha(SOURCE) and set(back) == {h for h, _ in found}:
++        print("stream search: already in place (%d kernels)" % len(found))
++        return 0
++    with tempfile.TemporaryDirectory() as tmp:
++        new = compile_cubins(tmp)
++        original = {h: keep(h) if ours(h) else path(h) for h, _ in found}
++        pairs = {(v, sha(original[h])): (original[h], new[v]) for h, v in found}
++        same = compare(pairs)
++        if not pairs or set(same) != set(pairs) or not all(same.values()):
++            print("Missing or mismatched stream search kernels. No replacements made.", file=sys.stderr)
++            return 1
++        if mode == "check":
++            return 0
++        # Keep an interrupted install reversible. Validate all comparisons and
++        # backups, then publish the restore manifest before the first write.
++        os.makedirs(kept, exist_ok=True)
++        files, originals = {}, {}
++        for h, v in found:
++            if original[h] != keep(h):
++                put(read(original[h]), keep(h))
++            originals[h] = sha(keep(h))
++            files[h] = sha(new[v])
++        manifest = {"source": sha(SOURCE), "files": files, "originals": originals}
++        # Revert an older candidate before replacing its manifest.
++        for h in back:
++            put(read(keep(h)), path(h))
++        put(json.dumps(manifest, indent=1).encode() + b"\n", state_file)
++        for h, v in found:
++            put(read(new[v]), path(h))
++    print("Installed %d verified stream search kernels" % len(files))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv))
