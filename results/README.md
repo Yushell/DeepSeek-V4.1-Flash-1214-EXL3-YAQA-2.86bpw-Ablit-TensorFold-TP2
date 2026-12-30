@@ -25,6 +25,16 @@ files and `checks-carry.txt`; the 2026-12-23 files remain for the STREAM_SEARCH 
 | `carry-validate.json` | `validate.py` outputs on v1.1.0 (all passed) | same as `stream-validate.json` |
 | `carry-smooth-c2.json`, `carry-smooth-c3.json` | `smoothness.py` interrupted c2/c3 on v1.1.0 | `python3 -I tools/smoothness.py --suite interrupted_c2 --json ...` |
 | `checks-carry.txt` | Gate summary from the v1.1.0 window run | `checks-carry.sh final` (sanitized log) |
+| `v210-kit2.json` | House bench on v2.1.0 (coding 129.1 / prose 67.0 / structured 164.2) | `python3 kit_bench.py --base http://127.0.0.1:8888 --model DeepSeek-V4.1-Flash-1214 decode --set b --tokens 384 --reps 3 --out ...` |
+| `v210-prefill2.json`, `v210-bigprefill.json` | Prefill 2K/8K/32K 3,032 / 4,160 / 4,382 tok/s; 43K 4,334 (9.5 s), 98K 4,395 (21.4 s) | `python3 tools/bench.py --suite prefill --prefill-sizes 2048,8192,32768 --reps 2 --out ...` and `--prefill-sizes 43008,98304 --reps 1` |
+| `v210-multi.json` | Multi-stream aggregate c1/2/4/8/16 on v2.1.0 (61.8 / 97.8 / 138.5 / 187.3 / 215.7) | `python3 tools/bench.py --suite multi --streams 1,2,4,8,16 --decode-tokens 256 --reps 2 --out ...` |
+| `v210-smooth-c2.json`, `v210-smooth-c3.json` | `smoothness.py` interrupted c2/c3 on v2.1.0 (c2 agg 47.2, p95 185 ms, p99 565 ms, gt500 12) | `python3 -I tools/smoothness.py --suite interrupted_c2 --json ...` |
+| `v210-validate.json` | `validate.py` outputs on v2.1.0 (all passed) | same as `stream-validate.json` |
+| `v210-exact.json`, `v210-exact-like.json` | `exact.py` record on v2.1.0: 39 cases, 0 errors; fresh salt failed the two known resume cache-hit checks, `--like` the v2.0.0 record passed all 12 (cached 7952) | `python3 -I tools/exact.py record --out ... --label final`; `... record --like pli-exact.json --out ...` |
+| `v210-toolchoice.json` | tool_choice auto/none probe | `python3 toolchoice_probe.py --base ... --out ...` |
+| `checks-v210.txt` | Gate summary from the v2.1.0 window run | `checks-upg.sh final` (sanitized log) |
+
+The v2.1.0 (2026-12-30) run is the `v210-*` files and `checks-v210.txt`; `window-2026-12-30.md` is the window record.
 
 Notes:
 

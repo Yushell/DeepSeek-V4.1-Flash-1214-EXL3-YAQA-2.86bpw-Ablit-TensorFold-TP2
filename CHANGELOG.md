@@ -1,5 +1,36 @@
 # Changelog
 
+## v2.1.0 · 2026-12-30
+
+Improvement window on top of v2.0.0: upstream `0136` (unoffered DSML tool calls) and five 2026-12-30 patches
+(`0312`-`0316`), `0308` re-adapted to `0136`, and the L2PF defaults from upstream PRs #381/#364. Branch
+`lab/20261230-upg` `5cc53b4`; **216 engine patches**; image `tensorfold-dsv41:dsv41-mul1-tp2-0a0b988bbd8c` (same
+TensorFold `83b5b7f1` pin); prepared key `73fee4da...` unchanged (44 read / 0 built, warm boot 44.6 s). All gates pass:
+smoke, toolcheck, anthropiccheck, prompt_reuse (99% cached, 0.5 s), validate, vision_order 22/22, `exact.py` 39 cases
+0 errors (the two fresh-salt resume cache-hit checks are the known 16-token-grid flake; `--like` the passing v2.0.0
+record gives 0 failed checks, cached 7952), toolchoice.
+
+- **Patches:** `0136` upstream PR #372 (plotarmordev, merged 2026-12-29); `0312`=0177 (Engram reader leaves the plan
+  CPU, volfco #368); `0313`=0185 (`TF_DSV41_BUS_PIECES`/`BUS_LEAD_US`, volfco #375); `0314`=0182 (`TF_DSV41_DRAFT_TOPK`,
+  volfco #371); `0315`=0175 (`TF_DSV41_PF_MHC_STORES`, volfco #370, ported, left off); `0316` lab adaptations.
+  `0308` (0165) re-adapted to `0136` (DSML openers list, `effective` loop, merged unoffered semantics in tests).
+- **Settings adopted:** `L2PF_O_MB=6`, `L2PF_F_MB=10.75`, `L2PF_PACE_GBPS=200`, `L2PF_X_MB=9`, and
+  `EXTRA_ENV += TF_DSV41_BUS_PIECES=4 TF_DSV41_BUS_LEAD_US=18 TF_DSV41_DRAFT_TOPK=1`. Not adopted: `PREFILL_SHARE=0.8`
+  and `PREFILL_DECODE_ROWS=2048/4096` (A/B level, arms `arm3`/`arm4`); `NON_BOS_GUARD` off; `PF_MHC_STORES` off.
+- **Measured on the pair (2026-12-30):** house bench **129.1 / 67.0 / 164.2 tok/s** (coding / prose / structured)
+  vs 124.0 / 62.8 / 156.8 (v2.0.0, +4.1 / +6.7 / +4.7 %); multi c1/2/4/8/16 **61.8 / 97.8 / 138.5 / 187.3 / 215.7**
+  vs 59.8 / 95.4 / 136.3 / 181.0 / 212.8; prefill 2K/8K/32K **3,032 / 4,160 / 4,382** vs 3,031 / 4,240 / 4,453
+  (level / -1.9 % / -1.6 %); 43K 4,334 t/s, 98K 4,395 t/s; smooth c2 agg 47.2 p95 185 p99 565 max 828 (gt500 12).
+  The L2PF defaults alone measured +2 % coding / +6 % prose / +3 % structured over two base runs and three L2PF
+  boots; `BUS_PIECES` + `DRAFT_TOPK` added ~+2 % coding on top (top-k sampled probe: +6 % prose, +6.6 % code).
+- **Session identity:** the L2PF values change the session semantics hash (new namespace; the 169 saved chats
+  reconcile only under the v2.0.0 settings; old namespace kept for rollback). A deep chat re-prefills once on its next
+  turn under the new settings.
+- **Not carried / ported:** #380 PREFILL_FAST (5 patches, 8.4k lines; our prefill is already in its band), #376 row
+  split (overlaps PLI 0225 `INDEX_TP_SHARD`), #374/#369/#378/#365/#366/#379 (0174/0178/0179/0184; conflict cost vs
+  gain, left for a later window).
+
+
 ## v2.0.0 · 2026-12-28
 
 PLI window: the PLI Labs reading/decode set (`0201`-`0263`, 63 engine patches) on Mia v1.6.1, plus the eleven rebased

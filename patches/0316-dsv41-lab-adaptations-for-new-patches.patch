@@ -1,0 +1,98 @@
+From a74e8495febca9cc06c8c5d5836a255e2a4c83dc Mon Sep 17 00:00:00 2001
+From: lab <lab@local>
+Date: Wed, 30 Dec 2026 15:54:21 -0600
+Subject: [PATCH] 0316 dsv41 lab adaptations for new patches
+
+---
+ zig/src/fabric/tp/planlink.zig                      | 2 +-
+ zig/src/families/deepseek_v41/bus_test.zig          | 8 ++++----
+ zig/src/families/deepseek_v41/env_validate_test.zig | 2 +-
+ zig/src/families/deepseek_v41/session_protocol.zig  | 6 +++---
+ 4 files changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/zig/src/fabric/tp/planlink.zig b/zig/src/fabric/tp/planlink.zig
+index f0873660..553649fd 100644
+--- a/zig/src/fabric/tp/planlink.zig
++++ b/zig/src/fabric/tp/planlink.zig
+@@ -207,7 +207,7 @@ pub const PlanLink = struct {
+             if (plan_draw.incomingCpu(p.fds[0])) |cpu| {
+                 const mine = pinned_cpu.load(.acquire);
+                 const spins: plan_draw.Wanted = .{ .plan = if (p.spin_ns > 0 and mine >= 0) @intCast(mine) else null, .proxy = p.avoid };
+-                log.info("[tensorfold] tp: plan link rank {d}: plans arrive on CPU {d}: {s}", .{ p.rank, cpu, plan_draw.groupOf(cpu, spins, plan_draw.isSpark(&capacity)).text() });
++                log.info("[tensorfold] tp: plan link rank {d}: plans arrive on CPU {d}: {s}", .{ p.rank, cpu, plan_draw.groupOf(cpu, spins, plan_draw.isSpark(&plan_cpu.capacity)).text() });
+             }
+         }
+         if (len % 8 != 0) return error.PeerClosed; // not a frame boundary: the stream is lost
+diff --git a/zig/src/families/deepseek_v41/bus_test.zig b/zig/src/families/deepseek_v41/bus_test.zig
+index c7bc418f..b4ff8329 100644
+--- a/zig/src/families/deepseek_v41/bus_test.zig
++++ b/zig/src/families/deepseek_v41/bus_test.zig
+@@ -117,8 +117,8 @@ test "bus: with every setting off each program is main's, launch for launch and
+     };
+     var digest: [32]u8 = undefined;
+     h.final(&digest);
+-    // taken from the tree without this change, with this file's `served` and `windows`
+-    const want = "87b8ce9cf6fade11ebcf3150908344033edb7354b056294cd6929bf7c039751c";
++    // taken from the lab stack without this change, with this file's `served` and `windows`
++    const want = "7489bb4ee07ddf5046573bc4c74faf8ac688a6ee70d62a959decd7817e18ce3c";
+     try t.expectEqualStrings(want, &std.fmt.bytesToHex(digest, .lower));
+ }
+ 
+@@ -221,7 +221,7 @@ test "bus: the settings' accepted values; any other text is refused" {
+ }
+ 
+ test "bus: off sends main's exact start frame; on marks only the last bit, and each setting has a frame of its own" {
+-    const base = protocol.imageWire(true, false);
++    const base = protocol.imageWire(true, false, false);
+     try t.expectEqual(base, protocol.withBusPresent(base, (bus.Settings{}).any()));
+     try t.expectEqual(base, protocol.withBusPresent(base, (bus.Settings{ .lead_us = 40 }).any()));
+     const on = protocol.withBusPresent(base, true);
+@@ -239,7 +239,7 @@ test "bus: off sends main's exact start frame; on marks only the last bit, and e
+ 
+ /// The two boot frames as cuda_model.zig sends them.
+ fn agreeBoth(plan: *tp.planlink.PlanLink, s: bus.Settings, out: *?anyerror) void {
+-    protocol.agree(plan, protocol.withBusPresent(protocol.imageWire(true, false), s.any())) catch |err| {
++    protocol.agree(plan, protocol.withBusPresent(protocol.imageWire(true, false, false), s.any())) catch |err| {
+         out.* = err;
+         return;
+     };
+diff --git a/zig/src/families/deepseek_v41/env_validate_test.zig b/zig/src/families/deepseek_v41/env_validate_test.zig
+index e4200f9d..41f4010c 100644
+--- a/zig/src/families/deepseek_v41/env_validate_test.zig
++++ b/zig/src/families/deepseek_v41/env_validate_test.zig
+@@ -50,7 +50,7 @@ test "DeepSeek strict env: the shared table holds every runtime setting in its f
+         try t.expect(std.mem.startsWith(u8, r.name, "TF_DSV41_") or std.mem.eql(u8, r.name, "TF_EXPERIMENTAL") or std.mem.eql(u8, r.name, "TF_TP_KERNEL_IMAGE") or std.mem.eql(u8, r.name, "TF_SESSIONS_DISK_URING"));
+         counts[@backingInt(group(r))] += 1;
+     };
+-    try t.expectEqual([4]usize{ 168, 89, 45, 63 }, counts);
++    try t.expectEqual([4]usize{ 168, 89, 45, 64 }, counts);
+     try t.expectEqual(e.Kind.path, e.rule("TF_DSV41_LAYER_HASH").kind);
+ }
+ 
+diff --git a/zig/src/families/deepseek_v41/session_protocol.zig b/zig/src/families/deepseek_v41/session_protocol.zig
+index eff46aaf..dfbd1fad 100644
+--- a/zig/src/families/deepseek_v41/session_protocol.zig
++++ b/zig/src/families/deepseek_v41/session_protocol.zig
+@@ -149,7 +149,7 @@ test "session protocol: ranks with different image settings both refuse; the sam
+ 
+ test "session protocol: TF_DSV41_DRAFT_TOPK set differently on the ranks refuses on both; off it changes no byte" {
+     const t = std.testing;
+-    for ([_]bool{ false, true }) |x| for ([_]bool{ false, true }) |y| try t.expectEqual(imageWire(x, y), withSetting(imageWire(x, y), sampling_bit, 0));
++    for ([_]bool{ false, true }) |x| for ([_]bool{ false, true }) |y| try t.expectEqual(imageWire(x, y, false), withSetting(imageWire(x, y, false), sampling_bit, 0));
+     for (0..2) |a| for (0..2) |b| {
+         var fds: [2]std.c.fd_t = undefined;
+         if (std.c.socketpair(std.posix.AF.UNIX, std.posix.SOCK.STREAM, 0, &fds) != 0) return error.SocketPair;
+@@ -162,8 +162,8 @@ test "session protocol: TF_DSV41_DRAFT_TOPK set differently on the ranks refuses
+         var follower = tp.planlink.PlanLink.init(1, 2, follower_fds);
+         defer follower.close();
+         var result: [2]?anyerror = .{ null, null };
+-        const thread = try std.Thread.spawn(.{}, run, .{ &follower, withSetting(imageWire(true, false), sampling_bit, @intCast(b)), &result[1] });
+-        run(&root, withSetting(imageWire(true, false), sampling_bit, @intCast(a)), &result[0]);
++        const thread = try std.Thread.spawn(.{}, run, .{ &follower, withSetting(imageWire(true, false, false), sampling_bit, @intCast(b)), &result[1] });
++        run(&root, withSetting(imageWire(true, false, false), sampling_bit, @intCast(a)), &result[0]);
+         thread.join();
+         const expected: ?anyerror = if (a == b) null else error.SessionProtocolMismatch;
+         for (result) |err| try t.expectEqual(expected, err);
+-- 
+2.43.0
+

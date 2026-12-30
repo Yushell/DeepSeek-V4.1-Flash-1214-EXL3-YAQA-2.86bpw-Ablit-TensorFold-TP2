@@ -1,24 +1,8 @@
-From 6a9bd7fa5df1408bc75575cbf5c36268802079bb Mon Sep 17 00:00:00 2001
-From: port <port@local>
-Date: Mon, 28 Dec 2026 22:02:16 -0600
-Subject: [PATCH] extra
- 0165-server-0165-dsml-auto-grammar-and-ascii-recovery.patch
-
----
- zig/src/server/reply_text.zig                 |  64 ++++++-
- zig/src/server/stream_dsml_test.zig           | 168 ++++++++++++++++++
- zig/src/server/tool_dsml.zig                  |  67 ++++++-
- zig/src/server/tool_dsml_stream_test.zig      |   4 +-
- zig/src/server/tool_grammar.zig               |  61 +++++--
- zig/src/server/tool_grammar_xgrammar_test.zig |  43 +++++
- zig/src/server/tool_parse.zig                 | 123 ++++++++++++-
- 7 files changed, 496 insertions(+), 34 deletions(-)
-
 diff --git a/zig/src/server/reply_text.zig b/zig/src/server/reply_text.zig
-index b1d4e57f..1d28b915 100644
+index 48d5f0bc..ccb12897 100644
 --- a/zig/src/server/reply_text.zig
 +++ b/zig/src/server/reply_text.zig
-@@ -24,9 +24,10 @@ pub const calls = [_][2][]const u8{
+@@ -24,16 +24,17 @@ pub const calls = [_][2][]const u8{
      .{ "<|tool_call_start|>", "<|tool_call_end|>" },
      .{ "<\u{ff5c}DSML\u{ff5c} calls>", "</\u{ff5c}DSML\u{ff5c} calls>" },
      .{ "<｜DSML｜function_calls>", "</｜DSML｜function_calls>" },
@@ -30,7 +14,16 @@ index b1d4e57f..1d28b915 100644
  
  /// The call openers a stream watches for, with their payload leads.
  pub const Openers = struct { calls: []const [2][]const u8, leads: []const []const []const u8 };
-@@ -280,12 +281,61 @@ pub fn hideInto(a: Allocator, out: *std.ArrayList(u8), text: []const u8, finishe
+ pub const shared_openers: Openers = .{ .calls = &calls, .leads = &leads };
+ /// DSML-only openers used on chat requests without offered tools so non-DSML markup stays untouched prose.
+-const dsml_calls = [_][2][]const u8{ calls[2], calls[4], calls[5] };
+-const dsml_leads = [dsml_calls.len][]const []const u8{ leads[2], leads[4], leads[5] };
++const dsml_calls = [_][2][]const u8{ calls[2], calls[4], calls[5], calls[6] };
++const dsml_leads = [dsml_calls.len][]const []const u8{ leads[2], leads[4], leads[5], leads[6] };
+ pub const dsml_openers: Openers = .{ .calls = &dsml_calls, .leads = &dsml_leads };
+ /// MiniMax-M3's servers also watch for its own block, which tool_minimax.zig rewrites as DSML once it closes.
+ const mm_calls = calls ++ [_][2][]const u8{.{ "]<]minimax[>[<tool_call>", "]<]minimax[>[</tool_call>" }};
+@@ -284,12 +285,61 @@ pub fn hideInto(a: Allocator, out: *std.ArrayList(u8), text: []const u8, finishe
              },
          }
          try out.appendSlice(a, text[pos..start.?]);
@@ -99,10 +92,10 @@ index b1d4e57f..1d28b915 100644
              // a finished reply's envelope that never closed is text, as tool_parse.parse keeps it in the content
              if (finished) try out.appendSlice(a, text[start.?..]);
 diff --git a/zig/src/server/stream_dsml_test.zig b/zig/src/server/stream_dsml_test.zig
-index 2e5b5999..f14a7f1b 100644
+index 2e5b5999..648f9446 100644
 --- a/zig/src/server/stream_dsml_test.zig
 +++ b/zig/src/server/stream_dsml_test.zig
-@@ -618,3 +618,171 @@ test "raw DSML is stripped under tool_choice none and on truncated unoffered inv
+@@ -618,3 +618,175 @@ test "raw DSML is stripped under tool_choice none and on truncated unoffered inv
      try std.testing.expectEqualStrings("length", @tagName(s3.finish.?));
      try std.testing.expect(std.mem.indexOf(u8, s3.content(), "DSML") == null);
  }
@@ -165,7 +158,7 @@ index 2e5b5999..f14a7f1b 100644
 +    try std.testing.expectEqual(@as(usize, 1), p2_obj.calls.?.len);
 +    try std.testing.expectEqualStrings("{\"command\":\"id\"}", p2_obj.calls.?[0].get("function").?.strField("arguments").?);
 +
-+    // 3. Wrapped UNOFFERED tool still rejected (security boundary preserved)
++    // 3. Wrapped UNOFFERED tool parses as a call (upstream 0136: unoffered DSML invokes pass as calls)
 +    const wrapped_bad =
 +        "< | DSML | calls>\n" ++
 +        "< | DSML | invoke name=\"tool_call\">\n" ++
@@ -173,8 +166,10 @@ index 2e5b5999..f14a7f1b 100644
 +        "</ | DSML | invoke>\n" ++
 +        "</ | DSML | calls>";
 +    const p3 = try tool_parse.parse(a, wrapped_bad, tools, null);
-+    try std.testing.expect(p3.calls == null);
-+    try std.testing.expectEqual(@as(usize, 1), p3.kept_unoffered);
++    try std.testing.expect(p3.calls != null);
++    try std.testing.expectEqual(@as(usize, 1), p3.calls.?.len);
++    try std.testing.expectEqualStrings("delete_everything", p3.calls.?[0].get("function").?.strField("name").?);
++    try std.testing.expectEqual(@as(usize, 0), p3.kept_unoffered);
 +
 +    // 4. End-to-end HTTP whole & stream with mutated wrapper
 +    var backend: CallEngine = .{ .tokens = try TestText.encode(undefined, a, wrapped_arr, false), .batched = false };
@@ -266,16 +261,18 @@ index 2e5b5999..f14a7f1b 100644
 +    const p8 = try tool_parse.parse(a, unclosed_then_fenced, two_tools, null);
 +    try std.testing.expect(p8.calls == null);
 +
-+    // 9. Unclosed first block followed by UNOFFERED valid second block still rejects unoffered tool
++    // 9. Unclosed first block followed by unoffered valid second block: unoffered call passes (upstream 0136)
 +    const unclosed_then_unoffered =
 +        "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"issue_comment\">\n<｜DSML｜ parameter name=\"body\" string=\"true\">cut<｜User｜>\n" ++
 +        "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"rm_rf\">\n<｜DSML｜ parameter name=\"path\" string=\"true\">/</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>";
 +    const p9 = try tool_parse.parse(a, unclosed_then_unoffered, two_tools, null);
-+    try std.testing.expect(p9.calls == null);
-+    try std.testing.expectEqual(@as(usize, 1), p9.kept_unoffered);
++    try std.testing.expect(p9.calls != null);
++    try std.testing.expectEqual(@as(usize, 1), p9.calls.?.len);
++    try std.testing.expectEqualStrings("rm_rf", p9.calls.?[0].get("function").?.strField("name").?);
++    try std.testing.expectEqual(@as(usize, 0), p9.kept_unoffered);
 +}
 diff --git a/zig/src/server/tool_dsml.zig b/zig/src/server/tool_dsml.zig
-index 951c48cb..8abd53fc 100644
+index 51b92751..041d105a 100644
 --- a/zig/src/server/tool_dsml.zig
 +++ b/zig/src/server/tool_dsml.zig
 @@ -34,8 +34,33 @@ fn spelled(comptime block: [2][]const u8, comptime sep: []const u8) Spelling {
@@ -327,7 +324,7 @@ index 951c48cb..8abd53fc 100644
  
  pub const Opener = struct { at: usize, spelling: *const Spelling };
  
-@@ -359,13 +388,39 @@ fn scanBlock(text: []const u8, after_open: usize, sp: *const Spelling) ScanResul
+@@ -360,13 +389,39 @@ fn scanBlock(text: []const u8, after_open: usize, sp: *const Spelling) ScanResul
      }
  }
  
@@ -371,10 +368,10 @@ index 951c48cb..8abd53fc 100644
  }
  
 diff --git a/zig/src/server/tool_dsml_stream_test.zig b/zig/src/server/tool_dsml_stream_test.zig
-index 4fdca256..16557d80 100644
+index a7b847ff..e4473d6c 100644
 --- a/zig/src/server/tool_dsml_stream_test.zig
 +++ b/zig/src/server/tool_dsml_stream_test.zig
-@@ -228,8 +228,8 @@ pub fn lateBreaks(a: Allocator, sp: *const Spelling) ![]const []const u8 {
+@@ -229,8 +229,8 @@ pub fn lateBreaks(a: Allocator, sp: *const Spelling) ![]const []const u8 {
          &.{ first, other_invoke.invoke_close, sp.close }, // another spelling's invoke closer
          &.{ first, "x", sp.param_open, "n", q, "b", sp.param_close, sp.invoke_close, sp.close }, // text between parameters
          &.{ sp.open, sp.invoke_open, "lookup\">", sp.param_open, "q", q, "a", sp.invoke_close, "b", sp.param_close, sp.invoke_close, sp.close },
@@ -385,6 +382,15 @@ index 4fdca256..16557d80 100644
              &.{ first, other.param_open, "n", q, "b", other.param_close, sp.invoke_close, sp.close }
          else
              &.{ sp.open, sp.invoke_open, "lookup\">", other.param_open, "q", q, "a", other.param_close, sp.invoke_close, sp.close },
+@@ -413,7 +413,7 @@ test "unoffered DSML tool calls stream across every byte and UTF-8 boundary, wit
+             try std.testing.expectEqualStrings(c.want_names, try names(a, one));
+             try std.testing.expectEqualStrings(c.want_args, try joined(a, one));
+             // Explicit split inside multibyte U+FF5C (first 2 bytes of 3-byte 0xEF 0xBD 0x9C), mid-tag-name, and mid-value
+-            const bar_pos = std.mem.indexOf(u8, c.text, "\u{ff5c}").?;
++            const bar_pos = if (std.mem.indexOf(u8, c.text, "\u{ff5c}")) |at| at else std.mem.indexOf(u8, c.text, "|").?;
+             const name_pos = std.mem.indexOf(u8, c.text, "mcp_read").? + 4;
+             const val_pos = std.mem.indexOf(u8, c.text, "docs/").? + 5;
+             const split_deltas = try streamed(a, c.tools, &.{
 diff --git a/zig/src/server/tool_grammar.zig b/zig/src/server/tool_grammar.zig
 index 9e496027..8a4cbd4d 100644
 --- a/zig/src/server/tool_grammar.zig
@@ -521,7 +527,7 @@ index e86389ac..697f522a 100644
      _ = @import("structural_tag_xgrammar_test.zig");
  }
 diff --git a/zig/src/server/tool_parse.zig b/zig/src/server/tool_parse.zig
-index fbc1fdb1..c25f73a2 100644
+index 0ea25f85..728c624b 100644
 --- a/zig/src/server/tool_parse.zig
 +++ b/zig/src/server/tool_parse.zig
 @@ -56,6 +56,23 @@ fn allSpace(s: []const u8) bool {
@@ -597,18 +603,7 @@ index fbc1fdb1..c25f73a2 100644
              }
              if (!no_tc and std.ascii.startsWithIgnoreCase(text[s..], "<tool_call>")) {
                  if (tool_json_close.find(text, s + 11)) |e| {
-@@ -150,8 +196,9 @@ fn parseMode(a: Allocator, text: []const u8, tools: []const Value, max_calls: ?u
-             continue;
-         }
-         if (max_calls) |m| if (calls.items.len >= m) continue;
-+        const dsml_block = tool_dsml.whole(env.payload);
-         const parsed: ?[]Call = blk: {
--            if (tool_dsml.whole(env.payload)) |b| {
-+            if (dsml_block) |b| {
-                 break :blk tool_dsml.calls(a, b.inner, b.spelling) catch |e| switch (e) {
-                     error.OutOfMemory => return error.OutOfMemory,
-                     error.Invalid => null,
-@@ -168,8 +215,12 @@ fn parseMode(a: Allocator, text: []const u8, tools: []const Value, max_calls: ?u
+@@ -173,8 +219,12 @@ fn parseMode(a: Allocator, text: []const u8, tools: []const Value, max_calls: ?u
              }
              break :blk null;
          };
@@ -622,8 +617,8 @@ index fbc1fdb1..c25f73a2 100644
              if (list.len == 0) break :blk .malformed;
              var unoffered = false;
              var malformed_custom = false;
-@@ -188,7 +239,7 @@ fn parseMode(a: Allocator, text: []const u8, tools: []const Value, max_calls: ?u
-             if (reject == .unoffered) kept_unoffered += 1 else kept_malformed += 1;
+@@ -199,7 +249,7 @@ fn parseMode(a: Allocator, text: []const u8, tools: []const Value, max_calls: ?u
+             }
              continue;
          }
 -        for (parsed.?) |c| {
@@ -631,7 +626,7 @@ index fbc1fdb1..c25f73a2 100644
              if (max_calls != null and calls.items.len >= max_calls.?) continue;
              if (!tool_params.finiteDecoded(c.arguments)) {
                  try residue.appendSlice(a, text[env.start..env.end]);
-@@ -217,9 +268,63 @@ pub const Suppressed = struct {
+@@ -231,9 +281,63 @@ pub const Suppressed = struct {
  };
  
  fn hasDsmlInvoke(text: []const u8) bool {
@@ -698,6 +693,3 @@ index fbc1fdb1..c25f73a2 100644
  }
  
  /// Strips complete tool-call envelopes and truncated DSML invoke blocks under tool_choice "none" (#296).
--- 
-2.43.0
-

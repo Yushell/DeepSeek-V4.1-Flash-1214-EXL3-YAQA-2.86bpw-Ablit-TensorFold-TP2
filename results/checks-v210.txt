@@ -1,0 +1,26 @@
+smoke          exit 0     4 s  smoke: OK
+kit1           exit 0    35 s  {"prompt": "structured", "decode_tps_median": 164.30762825948406, "decode_tps_all": [159.95, 164.514, 164.308], "tokens_all": [384, 384, 384], "identical_texts"
+kit2           exit 0    35 s  {"prompt": "structured", "decode_tps_median": 164.16174383457093, "decode_tps_all": [164.256, 163.94, 164.162], "tokens_all": [384, 384, 384], "identical_texts"
+prefill1       exit 0    20 s  wrote ~/ds1214-window-20261230-upg/checks-final/prefill1.json
+prefill2       exit 0    19 s  wrote ~/ds1214-window-20261230-upg/checks-final/prefill2.json
+bigprefill     exit 0    31 s  wrote ~/ds1214-window-20261230-upg/checks-final/bigprefill.json
+multi          exit 0    95 s  wrote ~/ds1214-window-20261230-upg/checks-final/multi.json
+toolcheck      exit 0     2 s  toolcheck: OK: tags is a JSON array
+anthropic      exit 0     1 s  anthropiccheck: all ok
+prompt_reuse   exit 0    14 s  prompt_reuse: OK
+validate       exit 0    20 s  all passed
+vision_order   exit 0    20 s  {"passed": {"single": 6, "mixed": 8, "similar": 8}, "total": {"single": 6, "mixed": 8, "similar": 8}, "repeated_first": 0}
+exact          exit 1   141 s  wrote ~/ds1214-window-20261230-upg/checks-final/exact.json: 39 cases, 0 errors [], 2 failed checks ['resume_2 cache hit (cached_tokens>0)', 'resume_
+toolchoice     exit 0     3 s  }
+smooth_c2      exit 0    18 s    disruptors: 17782tok/15237ms, 3140tok/9629ms, 3134tok/7419ms, 3128tok/7068ms
+smooth_c3      exit 0    20 s    disruptors: 17789tok/15745ms, 3133tok/8015ms, 3132tok/7664ms, 3135tok/9281ms
+decode tok/s pli: code 124.02, prose 62.77, structured 156.84
+decode tok/s now: code 129.14, prose 66.98, structured 164.16
+prefill tok/s, pli -> now: 2K 3,031 -> 3,032, 8K 4,240 -> 4,160, 32K 4,453 -> 4,382
+bigprefill print failed: 'prefill.43008.ttft_ms'
+multi aggregate tok/s, pli -> now: c1 59.8 -> 61.8, c2 95.4 -> 97.8, c4 136.3 -> 138.5, c8 181.0 -> 187.3, c16 212.8 -> 215.7
+exact: 39 cases, 12 checks, 2 failed ['resume_2 cache hit (cached_tokens>0)', 'resume_3 cache hit (cached_tokens>0)']
+smooth_c2 agg 47.2 p95 185 p99 565 max 828 gt100 71
+smooth_c3 agg 64.9 p95 178 p99 584 max 880 gt100 111
+memory available here: 6.9 GiB
+checks-rc=0
