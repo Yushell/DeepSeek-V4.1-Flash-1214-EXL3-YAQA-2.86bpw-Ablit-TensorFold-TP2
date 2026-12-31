@@ -33,8 +33,15 @@ files and `checks-carry.txt`; the 2026-12-23 files remain for the STREAM_SEARCH 
 | `v210-exact.json`, `v210-exact-like.json` | `exact.py` record on v2.1.0: 39 cases, 0 errors; fresh salt failed the two known resume cache-hit checks, `--like` the v2.0.0 record passed all 12 (cached 7952) | `python3 -I tools/exact.py record --out ... --label final`; `... record --like pli-exact.json --out ...` |
 | `v210-toolchoice.json` | tool_choice auto/none probe | `python3 toolchoice_probe.py --base ... --out ...` |
 | `checks-v210.txt` | Gate summary from the v2.1.0 window run | `checks-upg.sh final` (sanitized log) |
+| `v220-arm0_decode.json`, `v220-arm0_prefill.json` | New image, ENGRAM_ASYNC off: 128.4 / 66.4 / 163.9; prefill 8K/32K/64K 4,312 / 4,362 / 4,367 | `kit_bench.py decode --set b --tokens 384 --reps 3`; `kit_bench.py prefill --lengths 8192,32768,65536 --reps 2` |
+| `v220-arm1_decode.json`, `v220-arm1_prefill.json` | ENGRAM_ASYNC=1, 2 lanes: 129.1 / 66.5 / 164.2; prefill 4,298 / 4,740 / 4,805 | same |
+| `v220-arm2_prefill.json` | ENGRAM_ASYNC=1, 4 lanes: 4,219 / 4,760 / 4,849 (level, reverted to 2) | same |
+| `v220-arm3_prefill.json` | arm1 + PF_MHC_STORES=1: 32K 4,654, 64K 4,816 (no gain, left off) | `kit_bench.py prefill --lengths 32768,65536 --reps 2` |
+| `v220-final_decode.json`, `v220-final_prefill.json` | Final arm after gates: 127.9 / 66.3 / 163.3; prefill 8K/32K/64K 4,194 / 4,715 / 4,786 | same |
+| `verify-smoke.json`, `verify-vision-order.log` | v2.2.0 smoke probe JSON and 22/22 vision-order log | `smoke.py --json`; `vision_order.py` |
 
 The v2.1.0 (2026-12-30) run is the `v210-*` files and `checks-v210.txt`; `window-2026-12-30.md` is the window record.
+The v2.2.0 (2026-12-31) run is the `v220-*` files, `verify-smoke.json`, `verify-vision-order.log`; `window-2026-12-31.md` is the window record.
 
 Notes:
 

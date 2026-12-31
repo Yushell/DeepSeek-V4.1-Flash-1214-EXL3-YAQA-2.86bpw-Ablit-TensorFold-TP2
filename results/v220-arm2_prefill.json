@@ -1,0 +1,50 @@
+{
+ "cmd": "prefill",
+ "base": "http://127.0.0.1:8888",
+ "model": "DeepSeek-V4.1-Flash-1214",
+ "unix": 1798753823.1391401,
+ "result": [
+  {
+   "length": 8192,
+   "rep": 0,
+   "prompt_tokens": 8192,
+   "ttft_s": 2.4039919750066474,
+   "prefill_tps": 3407.66528556209
+  },
+  {
+   "length": 8192,
+   "rep": 1,
+   "prompt_tokens": 8192,
+   "ttft_s": 1.9415834129904397,
+   "prefill_tps": 4219.236704017072
+  },
+  {
+   "length": 32768,
+   "rep": 0,
+   "prompt_tokens": 32768,
+   "ttft_s": 6.902659869985655,
+   "prefill_tps": 4747.155533837436
+  },
+  {
+   "length": 32768,
+   "rep": 1,
+   "prompt_tokens": 32768,
+   "ttft_s": 6.867153069993947,
+   "prefill_tps": 4771.700829442686
+  },
+  {
+   "length": 65536,
+   "rep": 0,
+   "prompt_tokens": 65536,
+   "ttft_s": 13.502967040985823,
+   "prefill_tps": 4853.451822927308
+  },
+  {
+   "length": 65536,
+   "rep": 1,
+   "prompt_tokens": 65536,
+   "ttft_s": 13.525369228009367,
+   "prefill_tps": 4845.413008340138
+  }
+ ]
+}

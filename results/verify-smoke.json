@@ -1,0 +1,57 @@
+[
+ {
+  "check": "health",
+  "status": "PASS",
+  "detail": "{\"status\": \"ok\", \"model\": \"DeepSeek-V4.1-Flash-1214\", \"model_ids\": [\"DeepSeek-V4.1-Flash-1214\"], \"max_batch_size\": 16, \"vision\": \"ok\", \"warming\": false, \"memory\": {\"active\": 111658496884, \"cache\": 0, \"peak\": 111662978092}, \"live\": {\"connections\": 0, \"waiting\": 0, \"decode_tokens_per_second\": 0.0, \"pr"
+ },
+ {
+  "check": "plain reply",
+  "status": "PASS",
+  "detail": "finish=stop usage={'prompt_tokens': 11, 'completion_tokens': 4, 'total_tokens': 15, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}} text='Hello there!'"
+ },
+ {
+  "check": "no special-token leak",
+  "status": "PASS",
+  "detail": ""
+ },
+ {
+  "check": "max_tokens",
+  "status": "PASS",
+  "detail": "finish=length completion_tokens=5"
+ },
+ {
+  "check": "stop string",
+  "status": "PASS",
+  "detail": "finish=stop text='1 2 3 4 '"
+ },
+ {
+  "check": "stream",
+  "status": "PASS",
+  "detail": "[DONE]=True usage_chunk=True text='pong'"
+ },
+ {
+  "check": "tool call",
+  "status": "PASS",
+  "detail": "finish=tool_calls calls=[{\"id\": \"call_8560b2fdd6ccb4168961456b\", \"type\": \"function\", \"function\": {\"name\": \"add_tags\", \"arguments\": \"{\\\"doc_id\\\":42,\\\"tags\\\":[\\\"urgent\\\",\\\"finance\\\",\\\"q3\\\"]}\"}}]"
+ },
+ {
+  "check": "tool result round trip",
+  "status": "PASS",
+  "detail": "finish=stop text=\"Document 42 has been tagged with 'urgent', 'finance', and 'q3'.\""
+ },
+ {
+  "check": "greedy repeat",
+  "status": "PASS",
+  "detail": "'Red, green, blue' vs 'Red, green, blue'"
+ },
+ {
+  "check": "thinking on",
+  "status": "INFO",
+  "detail": "finish=stop reasoning_chars=55 content='17 \u00d7 23 = **391**' keys=['content', 'reasoning_content', 'role']"
+ },
+ {
+  "check": "thinking off",
+  "status": "INFO",
+  "detail": "finish=stop reasoning_chars=0 content=\"Let's calculate \\\\( 17 \\\\times 23 \\\\).\\n\\nWe can do it step-by-st\" keys=['content', 'role']"
+ }
+]

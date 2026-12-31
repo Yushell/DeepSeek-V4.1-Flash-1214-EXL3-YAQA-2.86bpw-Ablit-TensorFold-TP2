@@ -1,5 +1,30 @@
 # Changelog
 
+## v2.2.0 · 2026-12-31
+
+Improvement window on top of v2.1.0: upstream Mia v1.7.2 patch `0190` (parked async Engram `io_uring` workers) and
+`0192` (`tool_choice: auto` with `response_format`), ported as `0317` and `0318`. Branch `lab/20261231-v22` `bf5fa3c`;
+**218 engine patches**; image `tensorfold-dsv41:dsv41-mul1-tp2-4cb2289ba84f` (same TensorFold `83b5b7f1` pin);
+prepared key `73fee4da...` unchanged (44 read / 0 built, loaded 43.4 s, warm start 49 s); 9.2 GiB available after
+checks. All gates pass: start smoke, `smoke`, `toolcheck`, `anthropiccheck`, `prompt_reuse` (100% cached), `validate`
+(including concurrent == solo 8/8), `vision_order` 22/22; the 0192 live probe with `response_format` + `tool_choice:auto`
+returned a `get_weather` tool call.
+
+- **`0317` (upstream `0190`, aliasocracy / Hyperflare-inspired):** parked multi-lane async Engram `io_uring` worker
+  pool, enabled with `TF_DSV41_ENGRAM_ASYNC=1 TF_DSV41_ENGRAM_IO_LANES=2 TF_DSV41_ENGRAM_IO_DEPTH=1024`. Three-way
+  port against the v1.6.1 + PLI stack: keeps `remote.wait`, `engram_link`, remote-Engram open, and starts the async
+  lanes under `engram_cpu.Guard.enter(.fast)`. Upstream test additions not carried.
+- **`0318` (upstream `0192`, PR #386, lxman):** combines the auto tool grammar with JSON Schema / structured output;
+  clean merge of `server.zig`, `tool_grammar.zig` and the two xgrammar tests.
+- **Settings adopted:** `EXTRA_ENV += TF_DSV41_ENGRAM_ASYNC=1 TF_DSV41_ENGRAM_IO_LANES=2 TF_DSV41_ENGRAM_IO_DEPTH=1024`.
+  A/B on the new image: prefill 32K **4,712-4,753** and 64K **4,747-4,864** tok/s vs 4,304-4,421 with it off (+8-10%);
+  decode level (arm1 129.1 / 66.5 / 164.2; final 127.9 / 66.3 / 163.3; v2.1.0 129.1 / 67.0 / 164.2). IO_LANES=4 was
+  level and reverted to 2. `PF_MHC_STORES=1` A/B was level/worse, left off.
+- **Not carried:** upstream v1.7.1/v1.7.2 small perf patches `#374` (L2PF_O_LATE/REINDEX_FIRST), `#365` (GAP),
+  `#369` (PF_W2_COMBINE) conflict against this PLI/upstream-v1.7.0 base and need a real rebase; `0196` conflicts in
+  rewritten tool_parse code; `0191` targets a regression from upstream `0162` absent from our base; `0193` opt-in not
+  needed; `PREFILL_FAST` (#380) still declined because our prefill is already above its band.
+- **Record:** `results/window-2026-12-31.md`, raw JSON `results/v220-*.json`.
 ## v2.1.0 · 2026-12-30
 
 Improvement window on top of v2.0.0: upstream `0136` (unoffered DSML tool calls) and five 2026-12-30 patches

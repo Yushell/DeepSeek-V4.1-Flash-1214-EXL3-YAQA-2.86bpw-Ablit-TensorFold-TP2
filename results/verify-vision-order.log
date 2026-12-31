@@ -1,0 +1,23 @@
+{"family": "single", "expected": ["black"], "status": "pass", "got": ["black"], "repeated_first": false}
+{"family": "single", "expected": ["blue"], "status": "pass", "got": ["blue"], "repeated_first": false}
+{"family": "single", "expected": ["green"], "status": "pass", "got": ["green"], "repeated_first": false}
+{"family": "single", "expected": ["red"], "status": "pass", "got": ["red"], "repeated_first": false}
+{"family": "single", "expected": ["white"], "status": "pass", "got": ["white"], "repeated_first": false}
+{"family": "single", "expected": ["yellow"], "status": "pass", "got": ["yellow"], "repeated_first": false}
+{"family": "mixed", "expected": ["black", "red", "blue", "yellow", "blue", "white", "yellow", "green"], "status": "pass", "got": ["black", "red", "blue", "yellow", "blue", "white", "yellow", "green"], "repeated_first": false}
+{"family": "mixed", "expected": ["red", "blue", "yellow", "blue", "white", "yellow", "green", "black"], "status": "pass", "got": ["red", "blue", "yellow", "blue", "white", "yellow", "green", "black"], "repeated_first": false}
+{"family": "mixed", "expected": ["blue", "yellow", "blue", "white", "yellow", "green", "black", "red"], "status": "pass", "got": ["blue", "yellow", "blue", "white", "yellow", "green", "black", "red"], "repeated_first": false}
+{"family": "mixed", "expected": ["yellow", "blue", "white", "yellow", "green", "black", "red", "blue"], "status": "pass", "got": ["yellow", "blue", "white", "yellow", "green", "black", "red", "blue"], "repeated_first": false}
+{"family": "mixed", "expected": ["blue", "white", "yellow", "green", "black", "red", "blue", "yellow"], "status": "pass", "got": ["blue", "white", "yellow", "green", "black", "red", "blue", "yellow"], "repeated_first": false}
+{"family": "mixed", "expected": ["white", "yellow", "green", "black", "red", "blue", "yellow", "blue"], "status": "pass", "got": ["white", "yellow", "green", "black", "red", "blue", "yellow", "blue"], "repeated_first": false}
+{"family": "mixed", "expected": ["yellow", "green", "black", "red", "blue", "yellow", "blue", "white"], "status": "pass", "got": ["yellow", "green", "black", "red", "blue", "yellow", "blue", "white"], "repeated_first": false}
+{"family": "mixed", "expected": ["green", "black", "red", "blue", "yellow", "blue", "white", "yellow"], "status": "pass", "got": ["green", "black", "red", "blue", "yellow", "blue", "white", "yellow"], "repeated_first": false}
+{"family": "similar", "expected": ["yellow", "yellow", "black", "yellow", "yellow", "green", "yellow", "yellow"], "status": "pass", "got": ["yellow", "yellow", "black", "yellow", "yellow", "green", "yellow", "yellow"], "repeated_first": false}
+{"family": "similar", "expected": ["yellow", "black", "yellow", "yellow", "green", "yellow", "yellow", "yellow"], "status": "pass", "got": ["yellow", "black", "yellow", "yellow", "green", "yellow", "yellow", "yellow"], "repeated_first": false}
+{"family": "similar", "expected": ["black", "yellow", "yellow", "green", "yellow", "yellow", "yellow", "yellow"], "status": "pass", "got": ["black", "yellow", "yellow", "green", "yellow", "yellow", "yellow", "yellow"], "repeated_first": false}
+{"family": "similar", "expected": ["yellow", "yellow", "green", "yellow", "yellow", "yellow", "yellow", "black"], "status": "pass", "got": ["yellow", "yellow", "green", "yellow", "yellow", "yellow", "yellow", "black"], "repeated_first": false}
+{"family": "similar", "expected": ["yellow", "green", "yellow", "yellow", "yellow", "yellow", "black", "yellow"], "status": "pass", "got": ["yellow", "green", "yellow", "yellow", "yellow", "yellow", "black", "yellow"], "repeated_first": false}
+{"family": "similar", "expected": ["green", "yellow", "yellow", "yellow", "yellow", "black", "yellow", "yellow"], "status": "pass", "got": ["green", "yellow", "yellow", "yellow", "yellow", "black", "yellow", "yellow"], "repeated_first": false}
+{"family": "similar", "expected": ["yellow", "yellow", "yellow", "yellow", "black", "yellow", "yellow", "green"], "status": "pass", "got": ["yellow", "yellow", "yellow", "yellow", "black", "yellow", "yellow", "green"], "repeated_first": false}
+{"family": "similar", "expected": ["yellow", "yellow", "yellow", "black", "yellow", "yellow", "green", "yellow"], "status": "pass", "got": ["yellow", "yellow", "yellow", "black", "yellow", "yellow", "green", "yellow"], "repeated_first": false}
+{"passed": {"single": 6, "mixed": 8, "similar": 8}, "total": {"single": 6, "mixed": 8, "similar": 8}, "repeated_first": 0}

@@ -2,8 +2,9 @@
 
 Engine patches on top of [MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks](https://github.com/MiaAI-Lab/DeepSeek-V4.1-Flash-1214-2x-DGX-Sparks)
 tag **v1.6.1** (`1035d447`), which pins [ashhart/TensorFold](https://github.com/ashhart/TensorFold) at `83b5b7f1` and
-carries `0001`-`0135`. v2.1.0 (2026-12-30) adds 6 engine patch files and re-adapts `0308`, for 216 in
-`zig/patches-upstream/` in filename order:
+carries `0001`-`0135`. v2.2.0 (2026-12-31) adds `0317` (0190 async Engram workers) and `0318` (0192 response_format
+with auto tools), after v2.1.0 added 6 files and re-adapted `0308`, for **218** in `zig/patches-upstream/` in filename
+order:
 
 | File(s) | Where | What | Source |
 |---|---|---|---|
@@ -17,6 +18,8 @@ carries `0001`-`0135`. v2.1.0 (2026-12-30) adds 6 engine patch files and re-adap
 | `0314-...patch` | `zig/patches-upstream/` | `0182`: `TF_DSV41_DRAFT_TOPK` sampled top-k drafts | volfco, PR #371 |
 | `0315-...patch` | `zig/patches-upstream/` | `0175`: `TF_DSV41_PF_MHC_STORES` 16-byte mHC stores (left off) | volfco, PR #370 |
 | `0316-...patch` | `zig/patches-upstream/` | lab adaptations: env/bounds counts, session-protocol and bus test args, planlink capacity | this repo |
+| `0317-...patch` | `zig/patches-upstream/` | `0190` port: `TF_DSV41_ENGRAM_ASYNC` parked multi-lane async Engram io_uring workers (`ENGRAM_IO_LANES=2`, `IO_DEPTH=1024`) | aliasocracy / Hyperflare-inspired, upstream v1.7.2 patch `0190` |
+| `0318-...patch` | `zig/patches-upstream/` | `0192`: `tool_choice: auto` grammar combines with JSON Schema structured output | lxman, PR #386, upstream v1.7.2 patch `0192` |
 | `launcher-v1.6.1.patch` | the checkout (`git apply`) | launcher: `EXTRA_ENV` forwarding and recipe checks (session trim, vision cache, delta, rewind) with tests | this repo; includes PR #342 (volfco), PLI recipe patch 0005 |
 | `stream-search.patch` | the checkout (`git apply`) | `tools/stream_search/` CUDA context-search kernel and the prepare-time swap (`STREAM_SEARCH`, default 1) | hackenschere, PR #318 |
 
@@ -29,12 +32,13 @@ git apply patches/launcher-v1.6.1.patch
 bash -c 'source scripts/config.sh; echo "$IMAGE"'
 ```
 
-The last line prints `tensorfold-dsv41:dsv41-mul1-tp2-0a0b988bbd8c` (hash of the engine pin, Dockerfile and every
-patch file). The full 216-file engine stack applies clean to vanilla TensorFold `83b5b7f1`, and `exact.py` 39 cases pass
-on the pair.
+The last line prints `tensorfold-dsv41:dsv41-mul1-tp2-4cb2289ba84f` (hash of the engine pin, Dockerfile and every
+patch file). The full 218-file engine stack applies clean to vanilla TensorFold `83b5b7f1`; v2.2.0 passed the live gates
+listed in `results/window-2026-12-31.md` (smoke, toolcheck, anthropiccheck, prompt_reuse, validate, vision_order 22/22).
 
 Superseded and not shipped: `0141` (PLI `0217`), `0142` (PLI `0208`), `0146` (PLI `0223` TOKEN_CACHE).
-Deferred: `0152`, `0155`, `0162`, `0163`, `0168`. `0315` (`0175`) is ported but off (no isolated A/B). Not carried:
-#380, #376, `0174`, `0178`, `0179`, `0184`. `ENGRAM_X8=1` fails `EngramX8NoMatrix` on the YAQA pack (needs
+Deferred: `0152`, `0155`, `0162`, `0163`, `0168`. `0315` (`0175`) is ported but off (A/B level on 2026-12-31).
+Not carried: #380 `PREFILL_FAST`, #376, #374, #365, #369, `0174`, `0178`, `0179`, `0184`, `0196`; `0191` targets an
+upstream `0162` regression absent from this base; `0193` is opt-in and not needed. `ENGRAM_X8=1` fails `EngramX8NoMatrix` on the YAQA pack (needs
 `.engram.wkv.plain`), `SEARCH_FIRST=1` fails `SearchFirstNeedsFloatCompressor`; `ROUTER_WIDE=1` requires
 `PF_ROUTER_TC=0`; `ENDING_FIRST=1` requires `PREFILL_OLDEST_PCT=0`.
